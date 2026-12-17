@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cascadeur R15 Studio — Roblox Animation Physics Helper &amp; Vision MCP Hub</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.min.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell studio-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">R15</div>
+        <div class="brand-text">
+          <h1>Cascadeur R15 Studio <span class="brand-sub">· Roblox Animation Helper &amp; Vision MCP</span></h1>
+          <p class="subtitle">
+            <span id="anim-title-label">Loading…</span> ·
+            <span id="anim-source-label" class="mono"></span>
+          </p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="status-pills">
+          <span id="badge-mcp" class="pill pill-ok">● MCP: Online</span>
+          <span id="badge-renderer" class="pill pill-ok">● Renderer: Ready</span>
+          <span id="badge-studio" class="pill pill-warn">○ Studio: Seeded Demo</span>
+        </div>
+
+        <div class="header-actions">
+          <select id="preset-select" class="select-input" aria-label="Seeded Sample Animation">
+            <option value="">Load Seeded Sample…</option>
+            <option value="sword_slash">Sword Slash Combo (1.2s)</option>
+            <option value="walk_cycle">Natural Walk Cycle (0.8s)</option>
+            <option value="blocking_leap_slash">Sparse Blocking: Leap Slash</option>
+            <option value="blocking_vault_jump">Sparse Blocking: Vault Jump</option>
+            <option value="blocking_walk_stride">Sparse Blocking: Walk Stride</option>
+          </select>
+          <button id="btn-connections" class="btn btn-secondary" type="button">
+            Connections &amp; Configs
+          </button>
+          <button id="btn-export-studio" class="btn btn-primary" type="button">
+            Export to Roblox Studio
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace: 3D Viewport (always above fold) + Tabbed Right Inspector -->
+    <main class="studio-grid">
+      <!-- Left: 3D Viewport, Physics Telemetry & Timeline -->
+      <section class="viewport-card card">
+        <div class="viewport-toolbar">
+          <div class="preset-group" id="camera-presets">
+            <button class="chip-btn active" data-angle="three_quarter" type="button">3/4 View</button>
+            <button class="chip-btn" data-angle="front" type="button">Front (-Z)</button>
+            <button class="chip-btn" data-angle="side" type="button">Side (+X)</button>
+            <button class="chip-btn" data-angle="back" type="button">Back (+Z)</button>
+            <button class="chip-btn" data-angle="top" type="button">Top (+Y)</button>
+          </div>
+          <div class="legend-strip">
+            <span class="legend-item"><i class="dot dot-left"></i>Left Limbs</span>
+            <span class="legend-item"><i class="dot dot-right"></i>Right Limbs</span>
+            <span class="legend-item"><i class="dot dot-visor"></i>Visor = Front (-Z)</span>
+            <span class="legend-item"><i class="dot dot-com"></i>CoM</span>
+            <span class="legend-item"><i class="dot dot-zmp"></i>ZMP</span>
+          </div>
+        </div>
+
+        <div class="canvas-wrap" id="canvas-wrap">
+          <canvas id="viewport-canvas"></canvas>
+          <div id="paused-banner" class="paused-banner hidden"></div>
+          <div class="hud-status" id="physics-hud">
+            <span id="hud-balance" class="hud-chip hud-ok">● BALANCED</span>
+            <span id="hud-speed" class="hud-chip hud-neutral">CoM v 0.0</span>
+            <span id="hud-ground" class="hud-chip hud-neutral">GROUNDED</span>
+          </div>
+          <div class="overlay-legend" id="overlay-legend">
+            <span class="legend-item"><i class="dot dot-com"></i>CoM</span>
+            <span class="legend-item"><i class="dot dot-vel"></i>Velocity</span>
+            <span class="legend-item"><i class="dot dot-zmp"></i>ZMP</span>
+            <span class="legend-item"><i class="dot dot-traj"></i>Trajectory</span>
+            <span class="legend-item"><i class="dot dot-support"></i>Support</span>
+            <span class="legend-item"><i class="dot dot-contact"></i>Contact</span>
+          </div>
+        </div>
+
+        <!-- Physics Telemetry Strip / Timeline Curve -->
+        <div class="telemetry-strip" id="telemetry-strip">
+          <div class="telemetry-head">
+            <span class="telemetry-label">Physics Telemetry</span>
+            <div class="telemetry-badges">
+              <span id="ts-contact" class="tbadge tbadge-ground">Grounded</span>
+              <span id="ts-zmp" class="tbadge tbadge-zmp">ZMP: inside hull</span>
+              <span id="ts-com" class="tbadge tbadge-com">CoM v 0.0</span>
+              <span id="ts-slide" class="tbadge tbadge-slide">Slide 0.00</span>
+            </div>
+          </div>
+          <canvas id="telemetry-canvas" title="Click to seek"></canvas>
+        </div>
+
+        <!-- Playback & Scrubber -->
+        <div class="timeline-bar">
+          <div class="transport-row">
+            <div class="transport-left">
+              <button id="btn-play-pause" class="btn btn-primary btn-sm" type="button">⏸ Pause</button>
+              <label class="speed-wrap">
+                <span>Speed</span>
+                <select id="speed-select" class="select-input select-xs">
+                  <option value="0.25">0.25x</option>
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1.0x</option>
+                  <option value="1.5">1.5x</option>
+                  <option value="2">2.0x</option>
+                </select>
+              </label>
+              <span id="time-readout" class="time-readout">0.000s / 1.200s</span>
+            </div>
+
+            <div class="transport-right">
+              <button id="btn-inspect-now" class="btn btn-secondary btn-sm" type="button" title="Test Pause & Inspect 3-frame vision snapshot at current time">
+                Pause &amp; Render 3-Frame Strip
+              </button>
+            </div>
+          </div>
+
+          <div class="scrubber-wrap">
+            <input id="scrubber" type="range" min="0" max="1.2" step="0.005" value="0" />
+            <div id="keyframe-markers" class="keyframe-markers"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Tabbed Inspector -->
+      <aside class="right-panel card">
+        <div class="tab-bar" id="inspector-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="physics" type="button" role="tab" aria-selected="true">
+            Physics &amp; Blocking
+          </button>
+          <button class="tab-btn" data-tab="pose" type="button" role="tab" aria-selected="false">
+            Pose &amp; Easing
+          </button>
+        </div>
+
+        <!-- TAB 1: Physics & Blocking -->
+        <div class="tab-pane" id="tab-physics" data-pane="physics" role="tabpanel">
+          <section class="pane-section">
+            <div class="pane-section-head">
+              <h3>Preview Mode</h3>
+              <label class="checkbox-inline">
+                <input id="overlay-toggle" type="checkbox" checked />
+                <span>Overlays</span>
+              </label>
+            </div>
+            <div class="segmented segmented-full" id="view-mode-toggle" role="group" aria-label="Preview Mode">
+              <button class="seg-btn active" data-mode="physics" type="button">Physics-Solved</button>
+              <button class="seg-btn" data-mode="raw" type="button">Raw Blocking Poses</button>
+            </div>
+          </section>
+
+          <section class="pane-section">
+            <div class="pane-section-head">
+              <h3>Sparse Blocking</h3>
+              <button id="btn-load-blocking-demo" class="btn btn-secondary btn-xs" type="button">
+                Load Demo
+              </button>
+            </div>
+            <select id="blocking-preset-select" class="select-input select-full" aria-label="Sparse Blocking Demo">
+              <option value="">Choose Blocking Demo…</option>
+              <option value="blocking_leap_slash">Leap Slash</option>
+              <option value="blocking_vault_jump">Vault Jump</option>
+              <option value="blocking_walk_stride">Walk Stride</option>
+            </select>
+          </section>
+
+          <section class="pane-section">
+            <div class="pane-section-head">
+              <h3>Physics Solver</h3>
+              <span class="pane-hint">Real-world R15 tuning</span>
+            </div>
+            <div class="slider-grid">
+              <label class="slider-field" for="phys-gravity">
+                <span class="slider-name">Gravity</span>
+                <input id="phys-gravity" type="range" min="0" max="150" step="1" value="38" />
+                <output id="phys-gravity-val" class="mono">38</output>
+              </label>
+              <label class="slider-field" for="phys-com-balance">
+                <span class="slider-name">CoM Balance</span>
+                <input id="phys-com-balance" type="range" min="0" max="1" step="0.05" value="0.65" />
+                <output id="phys-com-balance-val" class="mono">0.65</output>
+              </label>
+              <label class="slider-field" for="phys-stiffness">
+                <span class="slider-name">Stiffness</span>
+                <input id="phys-stiffness" type="range" min="10" max="600" step="5" value="190" />
+                <output id="phys-stiffness-val" class="mono">190</output>
+              </label>
+              <label class="slider-field" for="phys-damping">
+                <span class="slider-name">Damping</span>
+                <input id="phys-damping" type="range" min="1" max="80" step="1" value="16" />
+                <output id="phys-damping-val" class="mono">16</output>
+              </label>
+              <label class="slider-field" for="phys-ground-pin">
+                <span class="slider-name">Ground Pin / IK</span>
+                <input id="phys-ground-pin" type="range" min="0" max="1" step="0.05" value="1" />
+                <output id="phys-ground-pin-val" class="mono">1.00</output>
+              </label>
+              <label class="slider-field" for="phys-bake-fps">
+                <span class="slider-name">Bake FPS</span>
+                <input id="phys-bake-fps" type="range" min="12" max="60" step="1" value="30" />
+                <output id="phys-bake-fps-val" class="mono">30</output>
+              </label>
+            </div>
+            <div class="bake-mode-row">
+              <span class="slider-name">Bake Mode</span>
+              <div class="segmented" id="bake-mode-toggle" role="group" aria-label="Bake Mode">
+                <button class="seg-btn active" data-bake-mode="dense" type="button">Dense</button>
+                <button class="seg-btn" data-bake-mode="reduced" type="button">Smart Reduced · CubicV2</button>
+              </div>
+            </div>
+            <button id="btn-solve-physics" class="btn btn-primary btn-block" type="button">
+              ⚡ Solve Physics
+            </button>
+            <div id="physics-stats" class="helper-stats mono">Physics report: waiting for solver…</div>
+          </section>
+
+          <section class="pane-section">
+            <div class="pane-section-head">
+              <h3>Blocking Pose List</h3>
+              <div class="pane-head-actions">
+                <button id="btn-add-pose" class="btn btn-secondary btn-xs" type="button" title="Duplicate the last blocking pose">+ Add Pose</button>
+                <button id="btn-bp-json-mode" class="btn btn-secondary btn-xs" type="button">Edit JSON</button>
+              </div>
+            </div>
+            <div id="blocking-pose-list" class="bp-list"></div>
+            <div id="bp-json-wrap" class="hidden">
+              <textarea id="bp-json-editor" class="json-editor json-editor-sm" spellcheck="false" aria-label="Blocking poses JSON"></textarea>
+              <div id="bp-json-error" class="error-text hidden"></div>
+              <button id="btn-apply-json" class="btn btn-secondary btn-xs" type="button">Apply JSON</button>
+            </div>
+            <button id="btn-apply-blocking" class="btn btn-primary btn-block" type="button">
+              Apply Blocking Poses &amp; Re-Solve
+            </button>
+          </section>
+        </div>
+
+        <!-- TAB 2: Pose & Easing -->
+        <div class="tab-pane hidden" id="tab-pose" data-pane="pose" role="tabpanel">
+          <div class="inspector-head">
+            <div>
+              <h3>Pose &amp; Easing Inspector</h3>
+              <p class="muted-text" id="inspector-subtitle">Live joint rotations &amp; Roblox easing curves</p>
+            </div>
+            <span id="inspector-time-pill" class="pill pill-mono">t = 0.000s</span>
+          </div>
+
+          <div class="inspector-filters">
+            <input id="joint-filter" class="text-input" type="search" placeholder="Filter joints (e.g. RightUpperArm, Knee)…" />
+            <label class="checkbox-inline">
+              <input id="only-animated-toggle" type="checkbox" checked />
+              <span>Animated only</span>
+            </label>
+          </div>
+
+          <div id="inspector-list" class="inspector-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Connections & Configs Modal (unchanged) -->
+  <div id="connections-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>Connections &amp; Configs Hub</h2>
+          <p class="muted-text">Connect Google Antigravity, Freebuff, VS Code Copilot, and Roblox Studio to localhost:8501</p>
+        </div>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Live Connection Status Row -->
+        <div class="conn-status-grid" id="modal-status-grid"></div>
+
+        <!-- Section 1: Agent MCP JSON Configs -->
+        <section class="conn-section card-inner">
+          <div class="conn-section-head">
+            <div>
+              <h3>1. AI Agent Vision MCP JSON Configs</h3>
+              <p class="muted-text">All three agents share the exact same live state and vision tools on <code>localhost:8501</code>.</p>
+            </div>
+            <label class="checkbox-inline">
+              <input id="include-studio-mcp" type="checkbox" checked />
+              <span>Include Roblox Studio built-in MCP server</span>
+            </label>
+          </div>
+
+          <div class="agent-tabs" id="agent-tabs">
+            <button class="chip-btn active" data-agent="antigravity" type="button">Google Antigravity</button>
+            <button class="chip-btn" data-agent="freebuff" type="button">Freebuff</button>
+            <button class="chip-btn" data-agent="copilot" type="button">VS Code Copilot</button>
+          </div>
+
+          <div class="config-path-row">
+            <span>Config file: <code id="agent-config-path"></code></span>
+            <button id="btn-copy-agent-json" class="btn btn-secondary btn-xs" type="button">Copy JSON</button>
+          </div>
+          <pre id="agent-config-json" class="code-block"></pre>
+        </section>
+
+        <!-- Section 2: Editable Roblox Studio JSON Config + Sync Script -->
+        <section class="conn-section card-inner">
+          <div class="conn-section-head">
+            <div>
+              <h3>2. Roblox Studio Live Sync JSON Config</h3>
+              <p class="muted-text">Configure your Roblox Studio project, rig path, and animation path. Saving persists your config and updates the Luau sync script below.</p>
+            </div>
+            <div class="studio-btn-row">
+              <button id="btn-save-studio-config" class="btn btn-primary btn-xs" type="button">Save Studio Config</button>
+            </div>
+          </div>
+
+          <div class="studio-split">
+            <div class="studio-col">
+              <label class="field-label" for="studio-config-editor">Editable Studio Sync JSON</label>
+              <textarea id="studio-config-editor" class="json-editor" rows="12" spellcheck="false"></textarea>
+              <div id="studio-config-error" class="error-text hidden"></div>
+            </div>
+            <div class="studio-col">
+              <div class="script-head">
+                <label class="field-label">Pre-filled Roblox Studio Luau Sync Script</label>
+                <button id="btn-copy-luau" class="btn btn-secondary btn-xs" type="button">Copy Luau Script</button>
+              </div>
+              <pre id="studio-luau-script" class="code-block code-scroll"></pre>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cascadeur Export to Roblox Studio Modal -->
+  <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <div>
+          <h2>Export to Roblox Studio</h2>
+          <p class="muted-text" id="export-summary">Physics-solved R15 KeyframeSequence</p>
+        </div>
+        <button id="btn-close-export" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-bake-row">
+          <span class="field-label">Keyframe Output</span>
+          <div class="segmented" id="export-bake-toggle" role="group" aria-label="Export Bake Mode">
+            <button class="seg-btn active" data-bake-mode="dense" type="button">Dense 30fps</button>
+            <button class="seg-btn" data-bake-mode="reduced" type="button">Smart Reduced CubicV2</button>
+          </div>
+          <span class="muted-text" id="export-bake-hint">Every baked frame exported as a Keyframe.</span>
+        </div>
+        <div class="export-toolbar">
+          <button id="btn-copy-export-luau" class="btn btn-primary btn-xs" type="button">
+            Copy Luau KeyframeSequence Script
+          </button>
+          <button id="btn-download-rbxmx" class="btn btn-secondary btn-xs" type="button">
+            Download .rbxmx Model
+          </button>
+          <button id="btn-refresh-export" class="btn btn-secondary btn-xs" type="button">
+            Refresh
+          </button>
+          <span id="export-meta" class="export-meta mono"></span>
+        </div>
+        <pre id="export-luau-code" class="code-block code-scroll">Loading Luau export…</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Vision Preview Lightbox -->
+  <div id="vision-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h3>Rendered Vision Strip Preview</h3>
+        <button id="btn-close-vision" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body" id="vision-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
