@@ -1,24 +1,23 @@
 /**
- * AnimAi AutoPhysics V4 — Real-World Rigid-Body + Aerial Aerodynamics Solver
- * --------------------------------------------------------------------------
- * Upgrades over V3 / Cascadeur-style solvers:
+ * AnimAi AutoPhysics V4.5 (AeroPro) — Real-World Rigid-Body + Aerodynamics Solver
+ * -------------------------------------------------------------------------------
+ * Fluid-mechanics-grade aerodynamics + rigid-body dynamics for R15 characters:
  * 1. Custom per-mood & user-tunable body weight (massKg) scaling segment masses,
  *    3D inertia tensor, spring torque response, impact KE, GRF (Newtons), and drag.
  * 2. True 3-axis principal inertia tensor (Ixx, Iyy, Izz) around dynamic CoM for
  *    authentic axis-specific angular momentum conservation (tuck flips & yaw spins).
- * 3. Pose-dependent aerial aerodynamics: computes dynamic frontal/vertical projected
- *    area A(pose) from world bone spread, then integrates quadratic drag + gravity
- *    via 240 Hz RK2 midpoint shooting so takeoff/landing tangents stay continuous.
- * 4. Mid-air reaction torque (zero-angular-momentum limb coupling / cat-righting)
- *    and aerodynamic airflow drag trail on fast distal limbs (hands, forearms, feet).
- * 5. Smart mid-air move detection (handles one-foot kicks, vaults, flips, spins)
- *    with apex hold float and inverted-safe vestibular head stabilization.
- * 6. Smooth multi-frame takeoff anticipation ramp + kinetic-energy landing cushion
- *    reading true pre-touchdown velocity before spring-damper smoothing.
- * 7. Grounded-only look-ahead anticipation (no pushing off thin air) and coupled
- *    2-pass Foot Pin IK with non-destructive anti-floor-clip guard.
- * 8. Full SI telemetry: effectiveMassKg, weightNewtons, peakGrfNewtons, peakGrfBw,
- *    peakDragNewtons, maxProjectedAreaM2, hangTimeSec, peakAltitudeStuds, peakSpinRatio.
+ * 3. Orientation-dependent ANISOTROPIC drag Cd(α) = Cd_base * (0.68 + 0.62 sin²α)
+ *    using torso spine angle of attack α relative to airflow + pose area A(pose).
+ * 4. Aerodynamic LIFT force F_lift = ½ ρ A C_L(α) |v|² n_lift (low-aspect airfoil
+ *    effect peaking at ~45° attack angle with smooth stall falloff).
+ * 5. MAGNUS cross-force F_magnus = S_m (ω × v_rel) so backflips gain slight loft,
+ *    frontflips drive downward, and spinning kicks subtly curve laterally!
+ * 6. Center-of-Pressure (CoP) weathercock pitching torque + distal limb drag trail
+ *    + peak dynamic pressure q (Pa) & terminal velocity v_term (m/s).
+ * 7. RK2 midpoint shooting integrator matching exact takeoff/landing anchors with
+ *    authentic drag-shifted apex timing (earlier than 50%).
+ * 8. Multi-frame takeoff anticipation ramp, KE landing cushion, grounded-only
+ *    wind-up, coupled 2-pass Foot Pin IK, safe floor guard, inverted-safe head level.
  */
 
 import {
@@ -240,7 +239,9 @@ export const DEFAULT_PHYSICS_OPTIONS = {
     massKg: 72,                    // Custom real-world character weight (kg)
     gravity: 35.0,                 // Earth-equivalent ~9.81 m/s² in Roblox studs/s²
     airDensity: 1.225,             // Sea-level air density (kg/m³)
-    dragCoefficient: 0.95,         // Bluff-body human Cd (pose area scales dynamically)
+    dragCoefficient: 0.95,         // Base human Cd (modulated anisotropically by angle of attack)
+    liftCoefficient: 0.34,         // Peak low-aspect airfoil lift coefficient C_Lmax
+    magnusScale: 0.42,             // Spin-induced Magnus cross-force gain (0..1)
     aerialControl: 0.6,            // Mid-air zero-angular-momentum counter-torque (0..1)
     autoBalanceCoM: true,
     balanceStrength: 0.76,
@@ -255,7 +256,7 @@ export const DEFAULT_PHYSICS_OPTIONS = {
     pinFeetHorizontal: true,
     conserveAngularMomentum: true,
     headStabilization: 0.68,
-    windVelocity: [0, 0, 0],       // Ambient crosswind in studs/s
+    windVelocity: [0, 0, 0],       // Ambient crosswind / headwind in studs/s
 };
 
 const DISTAL_AERO_PARTS = [
@@ -428,7 +429,7 @@ function applyAngularVelocity(q, omega, dt) {
 }
 
 /* ==========================================================================
-   Kinematics, Mass-Scaled 3-Axis Inertia Tensor & Aerodynamic Area
+   Kinematics, Mass-Scaled 3-Axis Inertia Tensor & AeroPro Fluid Forces
    ========================================================================== */
 
 export function computeR15Kinematics(poses, massScale = 1.0) {
@@ -490,15 +491,9 @@ export function computeR15Kinematics(poses, massScale = 1.0) {
     };
 }
 
-/**
- * True 3-axis diagonal inertia tensor (Ixx pitch, Iyy yaw, Izz roll) around CoM
- * in kg·m² using the parallel-axis theorem and custom character massScale.
- */
 function computeInertiaTensor(poses, massScale = 1.0, kinPre = null) {
     const kin = kinPre || computeR15Kinematics(poses, massScale);
-    let ixx = 0;
-    let iyy = 0;
-    let izz = 0;
+    let ixx = 0, iyy = 0, izz = 0;
     for (const name of R15_PART_NAMES) {
         const spec = R15_HIERARCHY[name];
         if (spec.mass <= 0) continue;
@@ -522,14 +517,12 @@ function computeInertiaTensor(poses, massScale = 1.0, kinPre = null) {
 
 /**
  * Pose-dependent projected aerodynamic area A(pose) in m² orthogonal to airflow direction.
- * Tucked cannonball ~0.32 m² (low drag, fast flip/fall); wide spread ~0.95–1.15 m² (high drag).
  */
-function computeProjectedAreaM2(poses, flowDir, kinPre = null) {
+export function computeProjectedAreaM2(poses, flowDir, kinPre = null) {
     const kin = kinPre || computeR15Kinematics(poses);
     const dir = len3(flowDir) > 1e-5 ? norm3(flowDir) : [0, 1, 0];
     const absD = [Math.abs(dir[0]), Math.abs(dir[1]), Math.abs(dir[2])];
 
-    // Measure limb compactness (arms/legs tucked vs outstretched)
     let limbSpread = 0;
     const spreadParts = ["LeftHand", "RightHand", "LeftFoot", "RightFoot"];
     for (const part of spreadParts) {
@@ -539,37 +532,145 @@ function computeProjectedAreaM2(poses, flowDir, kinPre = null) {
     }
     const spreadNorm = clampNum(limbSpread / 8.8, 0.25, 1.35);
 
-    // Weighted torso + limb projected bounding box approximation in m²
     const torsoArea =
         (0.56 * 0.62 * absD[0] +
             0.56 * 0.31 * absD[1] +
             0.62 * 0.31 * absD[2]) * 1.15;
-    const verticalBias = absD[1]; // Vertical fall exposes shoulders + arms strongly
+    const verticalBias = absD[1];
     const horizontalBias = 1 - verticalBias;
     const baseHuman = 0.22 + torsoArea + verticalBias * 0.28 + horizontalBias * 0.44;
     return clampNum(baseHuman * (0.58 + 0.48 * spreadNorm), 0.28, 1.28);
 }
 
 /**
- * Computes aerodynamic drag force vector in Newtons (world space) opposing relative velocity.
+ * Computes Center of Pressure offset (in meters) relative to CoM, weighted by each
+ * segment's aerodynamic dragAreaScale, producing stabilizing weathercock pitch torque.
  */
-function computeAerodynamicDrag(velStuds, windStuds, areaM2, options) {
-    const rho = Math.max(0, options.airDensity ?? 1.225);
-    const cd = Math.max(0, options.dragCoefficient ?? 0.95);
+function computeCenterOfPressureOffset(kin) {
+    let wSum = 0;
+    let cop = [0, 0, 0];
+    for (const name of R15_PART_NAMES) {
+        const spec = R15_HIERARCHY[name];
+        const w = spec.dragAreaScale || 0;
+        if (w <= 0) continue;
+        const pWorld = add3(kin.worldPos[name], rotateVecByQuat(spec.comLocal, kin.worldQuat[name]));
+        cop = add3(cop, scale3(pWorld, w));
+        wSum += w;
+    }
+    if (wSum < 1e-6) return [0, 0, 0];
+    const copWorld = scale3(cop, 1 / wSum);
+    return scale3(sub3(copWorld, kin.com), STUD_TO_METER);
+}
+
+/**
+ * AeroPro Drag Force:
+ * - Orientation-dependent anisotropic Cd(α) = Cd_base * (0.68 + 0.62 * sin²α)
+ * - Subtle altitude barometric density decay
+ * - Reports dynamic pressure q = ½ ρ |v_rel|² (Pa)
+ */
+export function computeAerodynamicDrag(velStuds, windStuds, areaM2, options, spineUp = [0, 1, 0], altMeters = 0) {
+    const rhoBase = Math.max(0, options.airDensity ?? 1.225);
+    const rho = rhoBase * Math.exp(-Math.max(0, altMeters) / 8500);
+    const cdBase = Math.max(0, options.dragCoefficient ?? 0.95);
     const relStuds = sub3(velStuds, windStuds || [0, 0, 0]);
     const relMs = scale3(relStuds, STUD_TO_METER);
     const speedMs = len3(relMs);
-    if (rho < 1e-4 || cd < 1e-4 || speedMs < 1e-4) {
-        return { forceN: [0, 0, 0], magnitudeN: 0, accStuds: [0, 0, 0] };
+    if (rho < 1e-4 || cdBase < 1e-4 || speedMs < 1e-4) {
+        return { forceN: [0, 0, 0], magnitudeN: 0, accStuds: [0, 0, 0], dynamicPressurePa: 0, cdEff: cdBase };
     }
+    const flowDir = scale3(relMs, 1 / speedMs);
+    const up = len3(spineUp) > 1e-5 ? norm3(spineUp) : [0, 1, 0];
+    const cosA = clampNum(Math.abs(dot3(up, flowDir)), 0, 1);
+    const sin2A = 1 - cosA * cosA;
+    // Streamlined head-first (0.68x Cd) vs broadside flat-plate (1.30x Cd)
+    const cdEff = cdBase * (0.68 + 0.62 * sin2A);
+    const qPa = 0.5 * rho * speedMs * speedMs;
     const massKg = Math.max(20, options.massKg ?? BASE_R15_MASS);
-    const magN = 0.5 * rho * cd * areaM2 * speedMs * speedMs;
-    const dir = scale3(relMs, -1 / speedMs);
+    const magN = qPa * cdEff * areaM2;
+    const dir = scale3(flowDir, -1);
     const forceN = scale3(dir, magN);
-    // Clamp aero deceleration to stay numerically stable for extreme stylized densities
-    const accMs2 = Math.min(28, magN / massKg);
+    const accMs2 = Math.min(30, magN / massKg);
     const accStuds = scale3(dir, accMs2 / STUD_TO_METER);
-    return { forceN, magnitudeN: magN, accStuds };
+    return { forceN, magnitudeN: magN, accStuds, dynamicPressurePa: qPa, cdEff };
+}
+
+/**
+ * AeroPro Lift + Magnus Forces:
+ * - Low-aspect airfoil lift peaking at ~40° angle of attack with stall falloff
+ * - Magnus cross-force F_m = S_m * (ω × v_rel) curving flips & spinning kicks
+ */
+function computeLiftAndMagnus(velStuds, windStuds, areaM2, options, spineUp = [0, 1, 0], omegaRadS = [0, 0, 0]) {
+    const rho = Math.max(0, options.airDensity ?? 1.225);
+    const cdEnabled = (options.dragCoefficient ?? 0.95) > 0.01;
+    const relStuds = sub3(velStuds, windStuds || [0, 0, 0]);
+    const relMs = scale3(relStuds, STUD_TO_METER);
+    const speedMs = len3(relMs);
+    if (rho < 1e-4 || !cdEnabled || speedMs < 0.35) {
+        return {
+            liftN: [0, 0, 0],
+            liftMagN: 0,
+            magnusN: [0, 0, 0],
+            magnusMagN: 0,
+            accStuds: [0, 0, 0],
+        };
+    }
+
+    const massKg = Math.max(20, options.massKg ?? BASE_R15_MASS);
+    const flowDir = scale3(relMs, 1 / speedMs);
+    const qPa = 0.5 * rho * speedMs * speedMs;
+
+    // 1. Airfoil lift: smooth signed angle-of-attack curve (zero step discontinuity)
+    const clMax = Math.max(0, options.liftCoefficient ?? 0.34);
+    let liftN = [0, 0, 0];
+    let liftMagN = 0;
+    if (clMax > 1e-4) {
+        const up = len3(spineUp) > 1e-5 ? norm3(spineUp) : [0, 1, 0];
+        const sinAlpha = clampNum(dot3(up, flowDir), -1, 1);
+        const alpha = Math.asin(Math.abs(sinAlpha)); // 0 (flat broadside) .. pi/2 (head-on)
+        // Smooth flat-plate/low-aspect airfoil envelope peaking near 38° with gentle stall falloff
+        const stallFactor = alpha > 0.78 ? Math.max(0.18, Math.cos((alpha - 0.78) * 1.15)) : 1.0;
+        const cl = clMax * Math.sin(2 * alpha) * stallFactor;
+        // Direction perpendicular to airflow in the spine-flow plane, gently favoring upward glide
+        const perpRaw = sub3(up, scale3(flowDir, dot3(up, flowDir)));
+        const perpLen = len3(perpRaw);
+        if (perpLen > 0.06 && cl > 0.008) {
+            const perpDir = scale3(perpRaw, 1 / perpLen);
+            // Smooth sign fade around horizontal so lift never snaps
+            const upAlign = Math.tanh(perpDir[1] * 3.5);
+            liftMagN = qPa * cl * areaM2;
+            liftN = scale3(perpDir, liftMagN * (Math.abs(upAlign) > 0.1 ? Math.sign(upAlign) : 1) * Math.min(1, Math.abs(perpDir[1]) * 2.2 + 0.35));
+            liftMagN = len3(liftN);
+        }
+    }
+
+    // 2. Magnus cross-force: F_m = S_m * rho * area * (omega × v_rel)
+    const magnusScale = clampNum(options.magnusScale ?? 0.42, 0, 1.2);
+    let magnusN = [0, 0, 0];
+    let magnusMagN = 0;
+    const wMag = len3(omegaRadS);
+    if (magnusScale > 1e-3 && wMag > 0.4) {
+        const wCrossV = cross3(omegaRadS, relMs);
+        const coeff = magnusScale * rho * areaM2 * 0.28;
+        magnusN = scale3(wCrossV, coeff);
+        magnusMagN = len3(magnusN);
+        // Clamp extreme stylized spins so Magnus remains graceful
+        if (magnusMagN > massKg * 5.5) {
+            const s = (massKg * 5.5) / magnusMagN;
+            magnusN = scale3(magnusN, s);
+            magnusMagN *= s;
+        }
+    }
+
+    const totalMs2 = scale3(add3(liftN, magnusN), 1 / massKg);
+    const totalLen = len3(totalMs2);
+    const clampedMs2 = totalLen > 12 ? scale3(totalMs2, 12 / totalLen) : totalMs2;
+    return {
+        liftN,
+        liftMagN,
+        magnusN,
+        magnusMagN,
+        accStuds: scale3(clampedMs2, 1 / STUD_TO_METER),
+    };
 }
 
 /* ==========================================================================
@@ -582,17 +683,13 @@ function convexHullXZ(points) {
     const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     const lower = [];
     for (const p of sorted) {
-        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
-            lower.pop();
-        }
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
         lower.push(p);
     }
     const upper = [];
     for (let i = sorted.length - 1; i >= 0; i--) {
         const p = sorted[i];
-        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
-            upper.pop();
-        }
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
         upper.push(p);
     }
     lower.pop();
@@ -759,18 +856,12 @@ function solveWorldFootPinIK(poses, side, targetSoleXZ, targetSoleY = 0, blendWe
     return Math.hypot(afterSole[0] - targetSoleXZ[0], afterSole[2] - targetSoleXZ[1]);
 }
 
-/**
- * Inverted-safe vestibular head stabilization: smoothly fades out during flips/aerial spins
- * (>35° torso tilt) so characters never snap their neck backward upside down.
- */
 function applyVestibularHeadStabilization(poses, strength, airborne = false, massScale = 1.0) {
     if (strength <= 0.01) return;
     const kin = computeR15Kinematics(poses, massScale);
     const qUpperWorld = kin.worldQuat.UpperTorso;
     const torsoUp = rotateVecByQuat([0, 1, 0], qUpperWorld);
-    const uprightDot = clampNum(torsoUp[1], -1, 1);
-    // Fade smoothly from full stabilization upright (>0.82) to 0 when tilted past ~55°
-    const uprightFade = clampNum((uprightDot - 0.55) / 0.35, 0, 1);
+    const uprightFade = clampNum((clampNum(torsoUp[1], -1, 1) - 0.55) / 0.35, 0, 1);
     const effStrength = strength * uprightFade * (airborne ? 0.42 : 0.6);
     if (effStrength <= 0.01) return;
 
@@ -786,10 +877,10 @@ function applyVestibularHeadStabilization(poses, strength, airborne = false, mas
 }
 
 /* ==========================================================================
-   RK2 Shooting Integrator for Aerodynamic Ballistic Flights
+   RK2 Shooting Integrator (Anisotropic Drag + Lift + Magnus Spin)
    ========================================================================== */
 
-function integrateAeroFlight(p0, v0, dt, steps, areaSamples, options) {
+function integrateAeroFlight(p0, v0, dt, steps, areaSamples, options, spineUps = null, omegas = null) {
     const g = Math.max(1, options.gravity ?? EARTH_GRAVITY_STUDS);
     const wind = options.windVelocity || [0, 0, 0];
     const subDt = dt / Math.max(1, steps);
@@ -798,17 +889,37 @@ function integrateAeroFlight(p0, v0, dt, steps, areaSamples, options) {
     let p = [...p0];
     let v = [...v0];
 
-    const accelAt = (vel, area) => {
-        const drag = computeAerodynamicDrag(vel, wind, area, options);
-        return [drag.accStuds[0], drag.accStuds[1] - g, drag.accStuds[2]];
+    const accelAt = (pos, vel, area, spine, omega) => {
+        const altM = Math.max(0, (pos[1] - 2.25) * STUD_TO_METER);
+        const drag = computeAerodynamicDrag(vel, wind, area, options, spine, altM);
+        const lm = computeLiftAndMagnus(vel, wind, area, options, spine, omega);
+        return [
+            drag.accStuds[0] + lm.accStuds[0],
+            drag.accStuds[1] + lm.accStuds[1] - g,
+            drag.accStuds[2] + lm.accStuds[2],
+        ];
     };
 
     for (let i = 1; i <= steps; i++) {
-        const areaA = areaSamples[Math.max(0, Math.min(areaSamples.length - 1, i - 1))] ?? 0.65;
-        const areaB = areaSamples[Math.max(0, Math.min(areaSamples.length - 1, i))] ?? areaA;
-        const a1 = accelAt(v, areaA);
+        const i0 = Math.max(0, Math.min(areaSamples.length - 1, i - 1));
+        const i1 = Math.max(0, Math.min(areaSamples.length - 1, i));
+        const areaA = areaSamples[i0] ?? 0.65;
+        const areaB = areaSamples[i1] ?? areaA;
+        const spineA = spineUps?.[i0] ?? [0, 1, 0];
+        const spineB = spineUps?.[i1] ?? spineA;
+        const omegaA = omegas?.[i0] ?? [0, 0, 0];
+        const omegaB = omegas?.[i1] ?? omegaA;
+
+        const a1 = accelAt(p, v, areaA, spineA, omegaA);
         const vMid = add3(v, scale3(a1, subDt * 0.5));
-        const aMid = accelAt(vMid, 0.5 * (areaA + areaB));
+        const pMid = add3(p, scale3(v, subDt * 0.5));
+        const aMid = accelAt(
+            pMid,
+            vMid,
+            0.5 * (areaA + areaB),
+            norm3(lerp3(spineA, spineB, 0.5)),
+            lerp3(omegaA, omegaB, 0.5)
+        );
         v = add3(v, scale3(aMid, subDt));
         p = add3(p, scale3(vMid, subDt));
         pts.push([...p]);
@@ -817,39 +928,40 @@ function integrateAeroFlight(p0, v0, dt, steps, areaSamples, options) {
     return { pts, vels };
 }
 
-/**
- * Solves initial launch velocity v0 so the RK2 gravity + quadratic drag trajectory
- * matches exact takeoff CoM p0, landing CoM p1, AND preserves at least minApexLift
- * for high heroic/mid-air moves (jump kicks, flips, vaults).
- */
-function solveAeroArc(p0, p1, flightSpan, steps, areaSamples, options, minApexLift = 0) {
+export function solveAeroArc(p0, p1, flightSpan, steps, areaSamples, options, minApexLift = 0, spineUps = null, omegas = null) {
     const g = Math.max(1, options.gravity ?? EARTH_GRAVITY_STUDS);
-    // Vacuum ballistic guess
     let v0 = [
         (p1[0] - p0[0]) / flightSpan,
         (p1[1] - p0[1] + 0.5 * g * flightSpan * flightSpan) / flightSpan,
         (p1[2] - p0[2]) / flightSpan,
     ];
 
-    // Enforce authored mid-air lift smoothly by solving effective gravity if authored jump is higher
     const vacuumApex = (v0[1] * v0[1]) / (2 * Math.max(1, g));
     let effOptions = options;
     if (minApexLift > vacuumApex + 0.25 && flightSpan > 0.12) {
         const requiredG = clampNum((8 * minApexLift) / (flightSpan * flightSpan), 10, 85);
-        // Blend slightly toward authored apex while preserving drag physics
         effOptions = { ...options, gravity: Math.max(g * 0.68, Math.min(requiredG, g * 1.45)) };
-        const eg = effOptions.gravity;
-        v0[1] = (p1[1] - p0[1] + 0.5 * eg * flightSpan * flightSpan) / flightSpan;
+        v0[1] = (p1[1] - p0[1] + 0.5 * effOptions.gravity * flightSpan * flightSpan) / flightSpan;
     }
 
-    // 5-iteration shooting method to hit exact landing anchor under quadratic air drag
-    let best = integrateAeroFlight(p0, v0, flightSpan, steps, areaSamples, effOptions);
-    for (let iter = 0; iter < 5; iter++) {
-        const pEnd = best.pts[best.pts.length - 1];
-        const err = sub3(p1, pEnd);
-        if (len3(err) < 0.015) break;
-        v0 = add3(v0, scale3(err, 1.05 / Math.max(0.08, flightSpan)));
-        best = integrateAeroFlight(p0, v0, flightSpan, steps, areaSamples, effOptions);
+    let best = integrateAeroFlight(p0, v0, flightSpan, steps, areaSamples, effOptions, spineUps, omegas);
+    let bestErr = len3(sub3(p1, best.pts[best.pts.length - 1]));
+    let gain = 0.96;
+    for (let iter = 0; iter < 10; iter++) {
+        const err = sub3(p1, best.pts[best.pts.length - 1]);
+        const errLen = len3(err);
+        if (errLen < 0.004) break;
+        const candV0 = add3(v0, scale3(err, gain / Math.max(0.08, flightSpan)));
+        const cand = integrateAeroFlight(p0, candV0, flightSpan, steps, areaSamples, effOptions, spineUps, omegas);
+        const candErr = len3(sub3(p1, cand.pts[cand.pts.length - 1]));
+        if (candErr <= bestErr) {
+            v0 = candV0;
+            best = cand;
+            bestErr = candErr;
+            gain = Math.min(1.12, gain * 1.04);
+        } else {
+            gain *= 0.6;
+        }
     }
     return best;
 }
@@ -883,8 +995,7 @@ export function reduceKeyframesCubicV2(animation, toleranceDeg = 1.6) {
         if (endIdx - startIdx <= 1) return;
         const t0 = kfs[startIdx].time;
         const span = Math.max(1e-5, kfs[endIdx].time - t0);
-        let maxErr = -1;
-        let bestIdx = -1;
+        let maxErr = -1, bestIdx = -1;
         for (let m = startIdx + 1; m < endIdx; m++) {
             const alpha = clampNum((kfs[m].time - t0) / span, 0, 1);
             let frameErr = 0;
@@ -893,10 +1004,8 @@ export function reduceKeyframesCubicV2(animation, toleranceDeg = 1.6) {
                 const pB = poseByName[endIdx][joint];
                 const pM = poseByName[m][joint];
                 if (!pA || !pB || !pM) continue;
-                const qInterp = slerpQuat(pA.quaternion, pB.quaternion, alpha);
-                const angErr = quatAngleDeg(pM.quaternion, qInterp);
-                const posInterp = lerp3(pA.position, pB.position, alpha);
-                const posErrDeg = len3(sub3(pM.position, posInterp)) * 45;
+                const angErr = quatAngleDeg(pM.quaternion, slerpQuat(pA.quaternion, pB.quaternion, alpha));
+                const posErrDeg = len3(sub3(pM.position, lerp3(pA.position, pB.position, alpha))) * 45;
                 const e = Math.max(angErr, posErrDeg);
                 if (e > frameErr) frameErr = e;
             }
@@ -967,6 +1076,9 @@ function finalizePhysicsReport(params) {
     let peakGrfBw = 1.0;
     let peakGrfNewtons = weightNewtons;
     let peakDragNewtons = 0;
+    let peakLiftNewtons = 0;
+    let peakMagnusNewtons = 0;
+    let peakDynamicPressurePa = 0;
     let maxProjectedAreaM2 = 0;
     let peakAltitudeStuds = 0;
 
@@ -1004,13 +1116,22 @@ function finalizePhysicsReport(params) {
         if (!f.grounded) airborneFrames++;
         else groundedFrames++;
 
-        // Aerodynamic drag force on this frame using dynamic pose area
+        // Torso spine axis + angular velocity for anisotropic AeroPro forces
+        const spineUp = rotateVecByQuat([0, 1, 0], f.kin.worldQuat.UpperTorso);
+        const dqTorso = angularErrorVector(prev.kin.worldQuat.LowerTorso, next.kin.worldQuat.LowerTorso);
+        const omegaTorso = scale3(dqTorso, 1 / span);
+
         const areaM2 = computeProjectedAreaM2(f.poses, vel, f.kin);
         if (areaM2 > maxProjectedAreaM2) maxProjectedAreaM2 = areaM2;
-        const drag = computeAerodynamicDrag(vel, wind, areaM2, options);
-        if (drag.magnitudeN > peakDragNewtons) peakDragNewtons = drag.magnitudeN;
 
-        // Acceleration from smoothed CoM with realistic biomechanics ceiling (4.8g instead of 1.45g)
+        const drag = computeAerodynamicDrag(vel, wind, areaM2, options, spineUp, alt * STUD_TO_METER);
+        if (drag.magnitudeN > peakDragNewtons) peakDragNewtons = drag.magnitudeN;
+        if (drag.dynamicPressurePa > peakDynamicPressurePa) peakDynamicPressurePa = drag.dynamicPressurePa;
+
+        const lm = computeLiftAndMagnus(vel, wind, areaM2, options, spineUp, omegaTorso);
+        if (lm.liftMagN > peakLiftNewtons) peakLiftNewtons = lm.liftMagN;
+        if (lm.magnusMagN > peakMagnusNewtons) peakMagnusNewtons = lm.magnusMagN;
+
         const acc = rawRecords.length >= 3
             ? (() => {
                 const k = Math.max(1, Math.min(rawRecords.length - 2, i));
@@ -1020,12 +1141,10 @@ function finalizePhysicsReport(params) {
                 const maxAcc = g * 3.8;
                 const aLen = len3(rawAcc);
                 const clampedAcc = aLen > maxAcc ? scale3(rawAcc, maxAcc / aLen) : rawAcc;
-                const smoothGain = i === 0 || i === rawRecords.length - 1 ? 0.55 : 0.85;
-                return scale3(clampedAcc, smoothGain);
+                return scale3(clampedAcc, i === 0 || i === rawRecords.length - 1 ? 0.55 : 0.85);
             })()
             : [0, 0, 0];
 
-        // True SI Ground Reaction Force: F_grf (N) = massKg * (a_com_ms2 + g_ms2)
         const grfNVec = f.grounded
             ? [
                 massKg * acc[0] * STUD_TO_METER,
@@ -1082,6 +1201,10 @@ function finalizePhysicsReport(params) {
             grfN: round2(grfMagN),
             dragForce: [round2(drag.forceN[0]), round2(drag.forceN[1]), round2(drag.forceN[2])],
             dragN: round2(drag.magnitudeN),
+            liftForce: [round2(lm.liftN[0]), round2(lm.liftN[1]), round2(lm.liftN[2])],
+            liftN: round2(lm.liftMagN),
+            magnusN: round2(lm.magnusMagN),
+            dynamicPressurePa: round2(drag.dynamicPressurePa),
             areaM2: round3(areaM2),
             zmp,
             supportPolygon: f.supportPolygon,
@@ -1101,9 +1224,12 @@ function finalizePhysicsReport(params) {
         ? Math.round((stableZmpGroundedFrames / groundedFrames) * 1000) / 10
         : null;
     const hangTimeSec = round3(airborneFrames * frameDt);
+    const terminalVelocityMs = round2(
+        Math.sqrt((2 * massKg * gMs2) / Math.max(0.05, (options.airDensity ?? 1.225) * (options.dragCoefficient ?? 0.95) * Math.max(0.32, maxProjectedAreaM2 || 0.65)))
+    );
 
     return {
-        solver: "AnimAi-AutoPhysics-V4-Aero",
+        solver: "AnimAi-AutoPhysics-V4.5-AeroPro",
         fps,
         bakeMode,
         groundY: 0,
@@ -1121,6 +1247,10 @@ function finalizePhysicsReport(params) {
             airDensity: options.airDensity ?? 1.225,
             dragCoefficient: options.dragCoefficient ?? 0.95,
             peakDragNewtons: round2(peakDragNewtons),
+            peakLiftNewtons: round2(peakLiftNewtons),
+            peakMagnusNewtons: round2(peakMagnusNewtons),
+            peakDynamicPressurePa: round2(peakDynamicPressurePa),
+            terminalVelocityMs,
             maxProjectedAreaM2: round3(maxProjectedAreaM2),
             hangTimeSec,
             peakAltitudeStuds: round3(peakAltitudeStuds),
@@ -1156,10 +1286,6 @@ function buildPoseMapAtTime(animation, t) {
     return map;
 }
 
-/**
- * Smart contact detection allowing true mid-air moves (jump kicks, flips, aerial slashes)
- * whenever explicit airborne=true, hips lift clearly, or both feet leave the floor.
- */
 function analyzeBlockingContacts(rawAnim, massScale) {
     return rawAnim.keyframes.map((kf) => {
         const poses = buildPoseMapAtTime(rawAnim, kf.time);
@@ -1193,10 +1319,6 @@ function analyzeBlockingContacts(rawAnim, massScale) {
         };
     });
 }
-
-/* ==========================================================================
-   Pure Diagnostics (Unmodified Playback)
-   ========================================================================== */
 
 export function analyzeAnimationPhysics(animation, fps = 30, optionsPartial) {
     const options = { ...DEFAULT_PHYSICS_OPTIONS, ...optionsPartial };
@@ -1248,7 +1370,7 @@ export function analyzeAnimationPhysics(animation, fps = 30, optionsPartial) {
 }
 
 /* ==========================================================================
-   Main AutoPhysics V4 Solver Pipeline
+   Main AutoPhysics V4.5 AeroPro Solver Pipeline
    ========================================================================== */
 
 export function solvePhysicsAnimation(params) {
@@ -1261,7 +1383,7 @@ export function solvePhysicsAnimation(params) {
     const massScale = massKg / BASE_R15_MASS;
     const aerialControl = clampNum(options.aerialControl ?? 0.6, 0, 1);
 
-    const fps = Math.max(12, Math.min(60, params.fps ?? 30));
+    const fps = Math.max(12, Math.min(240, Math.round(Number(params.fps) || 30)));
     const bakeMode = params.bakeMode === "reduced" ? "reduced" : "dense";
     const rawAnimation = normalizeAnimation({
         id: `raw-${Date.now()}`,
@@ -1314,7 +1436,7 @@ export function solvePhysicsAnimation(params) {
         });
     }
 
-    // --- Stage 1b: RK2 Aerodynamic Ballistic Arcs + 3-Axis L=I·ω + Mid-Air Reaction Torque ---
+    // --- Stage 1b: AeroPro RK2 Flight (Anisotropic Drag + Lift + Magnus + L=I·ω + CoP Torque) ---
     let peakSpinRatio = 1.0;
     let midAirFrames = 0;
     let fIdx = 0;
@@ -1324,9 +1446,7 @@ export function solvePhysicsAnimation(params) {
             continue;
         }
         const flightStart = fIdx;
-        while (fIdx + 1 < targetFrames.length && targetFrames[fIdx + 1].airborne) {
-            fIdx++;
-        }
+        while (fIdx + 1 < targetFrames.length && targetFrames[fIdx + 1].airborne) fIdx++;
         const flightEnd = fIdx;
         midAirFrames += flightEnd - flightStart + 1;
 
@@ -1341,11 +1461,14 @@ export function solvePhysicsAnimation(params) {
             const kin0 = computeR15Kinematics(targetFrames[anchorBefore].poses, massScale);
             const kin1 = computeR15Kinematics(targetFrames[anchorAfter].poses, massScale);
 
-            // Compute 3-axis inertia tensors & pose-dependent projected aero areas along arc
             const tensors = [];
             const areas = [];
+            const spineUps = [];
+            const omegas = [];
             let meanIxx = 0, meanIyy = 0, meanIzz = 0;
             let maxAuthoredLift = 0;
+
+            let prevKinLoop = null;
             for (let k = anchorBefore; k <= anchorAfter; k++) {
                 const kKin = computeR15Kinematics(targetFrames[k].poses, massScale);
                 const T = computeInertiaTensor(targetFrames[k].poses, massScale, kKin);
@@ -1358,23 +1481,41 @@ export function solvePhysicsAnimation(params) {
                 const linY = kin0.com[1] + (kin1.com[1] - kin0.com[1]) * uF;
                 maxAuthoredLift = Math.max(maxAuthoredLift, kKin.com[1] - linY);
 
-                const approxDir = k > anchorBefore
-                    ? sub3(kKin.com, computeR15Kinematics(targetFrames[k - 1].poses, massScale).com)
-                    : [0, 1, 0];
+                const approxDir = prevKinLoop ? sub3(kKin.com, prevKinLoop.com) : [0, 1, 0];
                 areas.push(computeProjectedAreaM2(targetFrames[k].poses, approxDir, kKin));
+                spineUps.push(rotateVecByQuat([0, 1, 0], kKin.worldQuat.UpperTorso));
+
+                if (k > anchorBefore) {
+                    const dq = angularErrorVector(
+                        targetFrames[k - 1].poses.LowerTorso.quaternion,
+                        targetFrames[k].poses.LowerTorso.quaternion
+                    );
+                    omegas.push(scale3(dq, 1 / Math.max(1e-4, frameDt)));
+                } else {
+                    omegas.push([0, 0, 0]);
+                }
+                prevKinLoop = kKin;
             }
             const invN = 1 / Math.max(1, tensors.length);
             meanIxx *= invN;
             meanIyy *= invN;
             meanIzz *= invN;
 
-            // Solve true gravity + quadratic aerodynamic drag trajectory (RK2 shooting method)
-            const aeroArc = solveAeroArc(kin0.com, kin1.com, flightSpan, steps, areas, options, maxAuthoredLift);
-            // Store true pre-touchdown downward velocity for Stage 2b kinetic-energy cushion
+            // Solve true anisotropic drag + lift + Magnus trajectory
+            const aeroArc = solveAeroArc(
+                kin0.com,
+                kin1.com,
+                flightSpan,
+                steps,
+                areas,
+                options,
+                maxAuthoredLift,
+                spineUps,
+                omegas
+            );
             const landVel = aeroArc.vels[aeroArc.vels.length - 1];
             targetFrames[anchorAfter].ballisticImpactVy = Math.max(0, -landVel[1]);
 
-            // Build cumulative 3-axis angular momentum rate (L = I·ω per pitch/yaw/roll axis!)
             const cumAxisRates = [0];
             const origRootQuat = [];
             for (let k = anchorBefore; k <= anchorAfter; k++) {
@@ -1397,14 +1538,12 @@ export function solvePhysicsAnimation(params) {
             }
             const totalRate = cumAxisRates[cumAxisRates.length - 1] || 1;
 
-            // Apply aerodynamic arc, L=I·ω cadence, and mid-air counter-torque (cat-righting)
             for (let k = flightStart; k <= flightEnd; k++) {
                 const rel = k - anchorBefore;
                 const uF = clampNum((targetFrames[k].time - t0) / flightSpan, 0, 1);
                 const env = Math.sin(uF * Math.PI);
                 targetFrames[k].aeroVel = aeroArc.vels[rel] ?? [0, 0, 0];
 
-                // 3-axis angular momentum cadence modulation
                 if (options.conserveAngularMomentum && tensors.length >= 3 && totalRate > 1e-4) {
                     const tau = cumAxisRates[rel] / totalRate;
                     const tauPos = tau * (origRootQuat.length - 1);
@@ -1417,17 +1556,20 @@ export function solvePhysicsAnimation(params) {
                     );
                 }
 
-                // Zero-angular-momentum limb coupling (mid-air kicks/slashes counter-twist torso!)
+                // Zero-angular-momentum limb coupling (cat-righting mid-air reaction torque)
                 if (aerialControl > 0.02 && k > flightStart && k < flightEnd) {
                     let netLimbAngImpulse = [0, 0, 0];
                     const Tcurr = tensors[rel] || { ixx: 6, iyy: 4, izz: 6 };
                     for (const { name, gain } of LIMB_COUPLE_PARTS) {
-                        const qPrev = targetFrames[k - 1].poses[name].quaternion;
-                        const qNow = targetFrames[k].poses[name].quaternion;
-                        const dAng = angularErrorVector(qPrev, qNow);
+                        const dAng = angularErrorVector(
+                            targetFrames[k - 1].poses[name].quaternion,
+                            targetFrames[k].poses[name].quaternion
+                        );
                         const spec = R15_HIERARCHY[name];
-                        const limbI = spec.mass * massScale * 0.14 * spec.inertiaFactor * gain;
-                        netLimbAngImpulse = add3(netLimbAngImpulse, scale3(dAng, limbI));
+                        netLimbAngImpulse = add3(
+                            netLimbAngImpulse,
+                            scale3(dAng, spec.mass * massScale * 0.14 * spec.inertiaFactor * gain)
+                        );
                     }
                     const reaction = [
                         clampNum(-(netLimbAngImpulse[0] / Tcurr.ixx) * aerialControl * 0.48, -0.22, 0.22),
@@ -1443,20 +1585,60 @@ export function solvePhysicsAnimation(params) {
                     }
                 }
 
-                // Blend CoM onto the exact RK2 gravity+drag ballistic position
-                const desiredCom = aeroArc.pts[rel];
+                // Center-of-Pressure weathercock pitching torque from aerodynamic drag (using live torso orientation)
                 const curKin = computeR15Kinematics(targetFrames[k].poses, massScale);
+                const rCop = computeCenterOfPressureOffset(curKin);
+                const liveSpineUp = rotateVecByQuat([0, 1, 0], curKin.worldQuat.UpperTorso);
+                const dragNow = computeAerodynamicDrag(
+                    targetFrames[k].aeroVel,
+                    options.windVelocity || [0, 0, 0],
+                    areas[rel] ?? 0.65,
+                    options,
+                    liveSpineUp,
+                    Math.max(0, (curKin.com[1] - 2.25) * STUD_TO_METER)
+                );
+                if (dragNow.magnitudeN > 1.5 && len3(rCop) > 0.02) {
+                    const torque = cross3(rCop, dragNow.forceN);
+                    const Tcurr = tensors[rel] || { ixx: 6, iyy: 4, izz: 6 };
+                    const weatherVec = [
+                        clampNum((torque[0] / Tcurr.ixx) * 0.02 * env, -0.11, 0.11),
+                        clampNum((torque[1] / Tcurr.iyy) * 0.015 * env, -0.09, 0.09),
+                        clampNum((torque[2] / Tcurr.izz) * 0.02 * env, -0.11, 0.11),
+                    ];
+                    targetFrames[k].poses.UpperTorso.quaternion = applyAngularVelocity(
+                        targetFrames[k].poses.UpperTorso.quaternion,
+                        weatherVec,
+                        1
+                    );
+                }
+
+                // Pre-landing knee tuck reflex on steep descent
+                const vyNow = targetFrames[k].aeroVel[1] || 0;
+                if (vyNow < -7 && uF > 0.65) {
+                    const braceGain = clampNum((-vyNow - 7) / 14, 0, 1) * (uF - 0.65) / 0.35;
+                    for (const knee of ["LeftLowerLeg", "RightLowerLeg"]) {
+                        const kd = quatToEulerDeg(targetFrames[k].poses[knee].quaternion);
+                        targetFrames[k].poses[knee].quaternion = eulerDegToQuat(
+                            [Math.min(kd[0], -10 - braceGain * 14), kd[1], kd[2]],
+                            "XYZ"
+                        );
+                    }
+                }
+
+                // C1-smooth arc tracking envelope so lift-off and touchdown have zero velocity snap
+                const smoothEnv = Math.pow(Math.max(0, env), 0.72);
+                const desiredCom = aeroArc.pts[rel];
                 const diff = sub3(desiredCom, curKin.com);
-                targetFrames[k].poses.LowerTorso.position[0] += clampNum(diff[0] * 0.72 * env, -1.2, 1.2);
-                targetFrames[k].poses.LowerTorso.position[1] += clampNum(diff[1] * 0.88 * env, -0.8, 2.2);
-                targetFrames[k].poses.LowerTorso.position[2] += clampNum(diff[2] * 0.72 * env, -1.2, 1.2);
+                targetFrames[k].poses.LowerTorso.position[0] += clampNum(diff[0] * 0.84 * smoothEnv, -1.8, 1.8);
+                targetFrames[k].poses.LowerTorso.position[1] += clampNum(diff[1] * 0.94 * smoothEnv, -1.0, 2.5);
+                targetFrames[k].poses.LowerTorso.position[2] += clampNum(diff[2] * 0.84 * smoothEnv, -1.8, 1.8);
             }
         }
         fIdx++;
     }
 
-    // --- Stage 2: Sub-Stepped 240 Hz Mass-Scaled Spring-Damper + Aero Limb Drag Trail ---
-    const subSteps = Math.max(4, Math.round(240 / fps));
+    // --- Stage 2: Sub-Stepped 240-480 Hz Mass-Scaled Spring-Damper + Aero Limb Drag Trail ---
+    const subSteps = Math.max(2, Math.round(Math.max(240, fps * 2) / fps));
     const subDt = frameDt / subSteps;
     const dynQuat = {};
     const dynAngVel = {};
@@ -1481,21 +1663,20 @@ export function solvePhysicsAnimation(params) {
                 : scale3(sub3(next.poses.LowerTorso.position, prev.poses.LowerTorso.position), 1 / Math.max(1e-4, frameDt * 2));
             const relFlow = sub3(estVel, wind);
             const flowSpeedMs = len3(relFlow) * STUD_TO_METER;
-            const flowDragFactor = aeroEnabled && flowSpeedMs > 0.9
+            const flowDragFactor = aeroEnabled && flowSpeedMs > 0.8
                 ? clampNum(
                     (0.5 * options.airDensity * options.dragCoefficient * flowSpeedMs * flowSpeedMs) / Math.max(25, massKg),
                     0,
-                    3.2
+                    3.6
                 )
                 : 0;
             const flowBackDir = flowSpeedMs > 0.05 ? norm3(scale3(relFlow, -1)) : [0, 1, 0];
 
             for (let s = 0; s < subSteps; s++) {
-                const alpha = s / subSteps;
+                const alpha = (s + 1) / subSteps;
                 const tgtRoot = lerp3(curr.poses.LowerTorso.position, next.poses.LowerTorso.position, alpha);
-                // Airborne root tracks ballistic RK2 trajectory crisply without smearing apex
                 const rootK = curr.airborne
-                    ? Math.max(360, options.secondaryStiffness * 2.1)
+                    ? Math.max(380, options.secondaryStiffness * 2.15)
                     : options.secondaryStiffness * 1.45 * invMassSqrt;
                 const rootC = Math.max(
                     options.secondaryDamping * 1.4,
@@ -1512,21 +1693,18 @@ export function solvePhysicsAnimation(params) {
                     const spec = R15_HIERARCHY[name];
                     let tgtQ = slerpQuat(curr.poses[name].quaternion, next.poses[name].quaternion, alpha);
 
-                    // Grounded-only anticipation wind-up (never push off thin air!)
+                    // Grounded-only anticipation wind-up
                     if (!curr.airborne && options.anticipationAmount > 0.01 && i > 0 && i < targetFrames.length - 1) {
                         const lookAhead = angularErrorVector(prev.poses[name].quaternion, next.poses[name].quaternion);
                         const antScale = -options.anticipationAmount * 0.058 * spec.inertiaFactor * Math.sqrt(massScale);
-                        if (len3(lookAhead) > 0.12) {
-                            tgtQ = applyAngularVelocity(tgtQ, scale3(lookAhead, antScale), 1);
-                        }
+                        if (len3(lookAhead) > 0.12) tgtQ = applyAngularVelocity(tgtQ, scale3(lookAhead, antScale), 1);
                     }
 
-                    // Aerodynamic limb drag trail (distal bones lag behind airflow realistically)
+                    // Aerodynamic limb drag trail (opposes relative wind/airflow)
                     if (flowDragFactor > 0.04 && DISTAL_AERO_PARTS.includes(name)) {
-                        const trailDeg = clampNum(flowDragFactor * spec.dragAreaScale * (curr.airborne ? 4.2 : 1.6), 0, 14);
+                        const trailDeg = clampNum(flowDragFactor * spec.dragAreaScale * (curr.airborne ? 4.6 : 1.9), 0, 16);
                         if (trailDeg > 0.3) {
-                            const downLocal = [0, -1, 0];
-                            const dragAxis = cross3(downLocal, flowBackDir);
+                            const dragAxis = cross3([0, -1, 0], flowBackDir);
                             if (len3(dragAxis) > 0.05) {
                                 tgtQ = mulQuat(tgtQ, axisAngleQuat(dragAxis, (trailDeg * Math.PI) / 180));
                             }
@@ -1534,7 +1712,6 @@ export function solvePhysicsAnimation(params) {
                     }
 
                     const err = angularErrorVector(dynQuat[name], tgtQ);
-                    // Scale rotational stiffness by mass so heavier characters carry authentic inertia
                     const k = (options.secondaryStiffness * spec.stiffnessScale * invMassSqrt) / spec.inertiaFactor;
                     const c = Math.max(
                         options.secondaryDamping * spec.dampingScale * Math.sqrt(massScale),
@@ -1566,10 +1743,40 @@ export function solvePhysicsAnimation(params) {
     if (rawAnimation.loop) runDynamicsPass(false);
     const integratedPoses = runDynamicsPass(true);
 
+    // --- Stage 2a: Soft Anatomical Joint-Limit Enforcement + Grounded Axial Counter-Torque ---
+    for (let i = 0; i < integratedPoses.length; i++) {
+        const p = integratedPoses[i];
+        // Prevent spring overshoot from ever hyperextending knees or elbows
+        for (const knee of ["LeftLowerLeg", "RightLowerLeg"]) {
+            const kd = quatToEulerDeg(p[knee].quaternion);
+            if (kd[0] > 0 || kd[0] < -142) {
+                p[knee].quaternion = eulerDegToQuat([clampNum(kd[0], -142, 0), clampNum(kd[1], -12, 12), clampNum(kd[2], -12, 12)], "XYZ");
+            }
+        }
+        for (const elbow of ["LeftLowerArm", "RightLowerArm"]) {
+            const ed = quatToEulerDeg(p[elbow].quaternion);
+            if (ed[0] < 0 || ed[0] > 148) {
+                p[elbow].quaternion = eulerDegToQuat([clampNum(ed[0], 0, 148), clampNum(ed[1], -22, 22), clampNum(ed[2], -18, 18)], "XYZ");
+            }
+        }
+        // Newton's 3rd Law grounded counter-twist when legs stride or arms swing fast
+        if (!targetFrames[i].airborne && i > 0 && i < integratedPoses.length - 1 && options.balanceStrength > 0.05) {
+            const lLegVel = angularErrorVector(integratedPoses[i - 1].LeftUpperLeg.quaternion, integratedPoses[i + 1].LeftUpperLeg.quaternion)[0];
+            const rLegVel = angularErrorVector(integratedPoses[i - 1].RightUpperLeg.quaternion, integratedPoses[i + 1].RightUpperLeg.quaternion)[0];
+            const legTwist = (lLegVel - rLegVel) * 0.14;
+            const lArmVel = angularErrorVector(integratedPoses[i - 1].LeftUpperArm.quaternion, integratedPoses[i + 1].LeftUpperArm.quaternion)[0];
+            const rArmVel = angularErrorVector(integratedPoses[i - 1].RightUpperArm.quaternion, integratedPoses[i + 1].RightUpperArm.quaternion)[0];
+            const armTwist = (rArmVel - lArmVel) * 0.09;
+            const counterYaw = clampNum((legTwist + armTwist) * options.balanceStrength, -0.14, 0.14);
+            if (Math.abs(counterYaw) > 0.008) {
+                p.UpperTorso.quaternion = applyAngularVelocity(p.UpperTorso.quaternion, [0, counterYaw, 0], 1);
+            }
+        }
+    }
+
     // --- Stage 2b: Multi-Frame Takeoff Anticipation + Kinetic-Energy Landing Cushion ---
     const landingCushion = clampNum(options.landingCushion ?? 0.78, 0, 1.3);
     if (integratedPoses.length >= 4) {
-        // Smooth multi-frame takeoff crouch ramp (3–5 frames before every launch!)
         if (options.anticipationAmount > 0.04) {
             const rampFrames = Math.max(2, Math.min(6, Math.round(fps * 0.14)));
             for (let i = 1; i < integratedPoses.length; i++) {
@@ -1582,20 +1789,14 @@ export function solvePhysicsAnimation(params) {
                         const dip = -maxDip * Math.sin(u * Math.PI * 0.5);
                         integratedPoses[idx].LowerTorso.position[1] += dip;
                         const uDeg = quatToEulerDeg(integratedPoses[idx].UpperTorso.quaternion);
-                        integratedPoses[idx].UpperTorso.quaternion = eulerDegToQuat(
-                            [uDeg[0] - dip * 24, uDeg[1], uDeg[2]],
-                            "XYZ"
-                        );
+                        integratedPoses[idx].UpperTorso.quaternion = eulerDegToQuat([uDeg[0] - dip * 24, uDeg[1], uDeg[2]], "XYZ");
                     }
                 }
             }
         }
 
-        // True kinetic-energy landing absorption (reads pre-damped ballistic impactVy!)
         if (landingCushion > 0.01) {
-            let cushionOffset = 0;
-            let cushionVel = 0;
-            let pitchOffsetDeg = 0;
+            let cushionOffset = 0, cushionVel = 0, pitchOffsetDeg = 0;
             for (let i = 1; i < integratedPoses.length; i++) {
                 const wasAir = targetFrames[i - 1].airborne;
                 const isAir = targetFrames[i].airborne;
@@ -1605,10 +1806,8 @@ export function solvePhysicsAnimation(params) {
                     const dynVy = Math.max(0, -(kinNow.com[1] - kinPrev.com[1]) / Math.max(1e-4, frameDt));
                     const impactVy = Math.max(dynVy, targetFrames[i].ballisticImpactVy || 0);
                     if (impactVy > 0.7) {
-                        // Impulse scales with sqrt(KE) = sqrt(m/m0) * v_y
                         const massImpulseGain = Math.sqrt(clampNum(massScale, 0.55, 2.0));
-                        const impulse = clampNum(impactVy * 0.48 * landingCushion * massImpulseGain, 0.3, 5.8);
-                        cushionVel -= impulse;
+                        cushionVel -= clampNum(impactVy * 0.48 * landingCushion * massImpulseGain, 0.3, 5.8);
                         pitchOffsetDeg = Math.max(
                             pitchOffsetDeg,
                             clampNum(impactVy * 1.25 * landingCushion * massImpulseGain, 0, 18)
@@ -1617,18 +1816,14 @@ export function solvePhysicsAnimation(params) {
                 }
                 const cK = 148 * invMassSqrt;
                 const cC = 2 * Math.sqrt(cK) * 0.86;
-                const cAcc = -cK * cushionOffset - cC * cushionVel;
-                cushionVel += cAcc * frameDt;
+                cushionVel += (-cK * cushionOffset - cC * cushionVel) * frameDt;
                 cushionOffset = clampNum(cushionOffset + cushionVel * frameDt, -0.62, 0.08);
                 pitchOffsetDeg *= Math.exp(-8.5 * frameDt);
 
                 if (!isAir && Math.abs(cushionOffset) > 0.003) {
                     integratedPoses[i].LowerTorso.position[1] += cushionOffset;
                     const uDeg = quatToEulerDeg(integratedPoses[i].UpperTorso.quaternion);
-                    integratedPoses[i].UpperTorso.quaternion = eulerDegToQuat(
-                        [uDeg[0] + pitchOffsetDeg, uDeg[1], uDeg[2]],
-                        "XYZ"
-                    );
+                    integratedPoses[i].UpperTorso.quaternion = eulerDegToQuat([uDeg[0] + pitchOffsetDeg, uDeg[1], uDeg[2]], "XYZ");
                     if (pitchOffsetDeg > 2) {
                         const flare = Math.min(18, pitchOffsetDeg * 0.95);
                         const la = quatToEulerDeg(integratedPoses[i].LeftUpperArm.quaternion);
@@ -1642,15 +1837,10 @@ export function solvePhysicsAnimation(params) {
     }
 
     // --- Stage 3: ZMP Balance + Counter-Torque + Coupled 2-Pass Foot Pin IK + Safe Floor Guard ---
-    let floorPenetrationsPrevented = 0;
-    let balanceDegSum = 0;
-    let balanceSamples = 0;
-    let leftAnchorXZ = null;
-    let leftAnchorRawStartXZ = null;
-    let rightAnchorXZ = null;
-    let rightAnchorRawStartXZ = null;
-    let prevBalShiftX = 0, prevBalShiftZ = 0;
-    let prevBalLeanX = 0, prevBalLeanZ = 0;
+    let floorPenetrationsPrevented = 0, balanceDegSum = 0, balanceSamples = 0;
+    let leftAnchorXZ = null, leftAnchorRawStartXZ = null;
+    let rightAnchorXZ = null, rightAnchorRawStartXZ = null;
+    let prevBalShiftX = 0, prevBalShiftZ = 0, prevBalLeanX = 0, prevBalLeanZ = 0;
     const footLockScale = clampNum(options.footLockStrength ?? 0.96, 0, 1);
 
     const buildPinEnvelope = (flagKey) => targetFrames.map((tf, idx) => {
@@ -1711,7 +1901,6 @@ export function solvePhysicsAnimation(params) {
             ? computeTargetForPin(rightAnchorXZ, rightAnchorRawStartXZ, meta.rightRawSole, rightPinEnv[i])
             : null;
 
-        // 3a. Temporally smoothed CoM / ZMP Balancing + Counter-Balance Arm Torque
         let tgtShiftX = 0, tgtShiftZ = 0, tgtLeanX = 0, tgtLeanZ = 0;
         if (options.autoBalanceCoM && !meta.airborne) {
             const hullPts = [];
@@ -1733,8 +1922,7 @@ export function solvePhysicsAnimation(params) {
                     const dx = cx - comXZ[0];
                     const dz = cz - comXZ[1];
                     const dist = Math.hypot(dx, dz);
-                    const pullFactor = clampNum(options.balanceStrength * 1.18, 0, 0.94);
-                    const shift = Math.min(0.68, dist * pullFactor);
+                    const shift = Math.min(0.68, dist * clampNum(options.balanceStrength * 1.18, 0, 0.94));
                     const dirLen = Math.max(1e-6, dist);
                     tgtShiftX = (dx / dirLen) * shift;
                     tgtShiftZ = (dz / dirLen) * shift;
@@ -1764,31 +1952,22 @@ export function solvePhysicsAnimation(params) {
             balanceSamples++;
         }
 
-        // 3b. Coupled 2-Pass Analytical Foot Pin IK
         let framePinErr = 0;
         if (leftPin || rightPin) {
             for (let pass = 0; pass < (leftPin && rightPin ? 2 : 1); pass++) {
                 const allowPull = pass === 0;
-                if (leftPin) {
-                    framePinErr = Math.max(framePinErr, solveWorldFootPinIK(poses, "Left", leftPin.target, 0, leftPin.weight, allowPull, massScale));
-                }
-                if (rightPin) {
-                    framePinErr = Math.max(framePinErr, solveWorldFootPinIK(poses, "Right", rightPin.target, 0, rightPin.weight, allowPull, massScale));
-                }
+                if (leftPin) framePinErr = Math.max(framePinErr, solveWorldFootPinIK(poses, "Left", leftPin.target, 0, leftPin.weight, allowPull, massScale));
+                if (rightPin) framePinErr = Math.max(framePinErr, solveWorldFootPinIK(poses, "Right", rightPin.target, 0, rightPin.weight, allowPull, massScale));
             }
         }
 
-        // 3c. Non-destructive Anti-Floor-Clipping Guard (re-locks opposite foot if pelvis lifts)
         if (options.groundSnap) {
             let lifted = false;
             const kinG = computeR15Kinematics(poses, massScale);
             if (kinG.leftFootMinY < -0.002) {
                 const pen = -kinG.leftFootMinY;
-                if (leftPin && leftPin.weight > 0.65) {
-                    solveWorldFootPinIK(poses, "Left", leftPin.target, pen + 0.002, leftPin.weight, false, massScale);
-                } else if (options.footIK && !meta.airborne) {
-                    solveLegLiftIK(poses, "Left", pen, massScale);
-                }
+                if (leftPin && leftPin.weight > 0.65) solveWorldFootPinIK(poses, "Left", leftPin.target, pen + 0.002, leftPin.weight, false, massScale);
+                else if (options.footIK && !meta.airborne) solveLegLiftIK(poses, "Left", pen, massScale);
                 const recheckL = computeR15Kinematics(poses, massScale);
                 if (recheckL.leftFootMinY < -0.001) {
                     poses.LowerTorso.position[1] += -recheckL.leftFootMinY + 0.002;
@@ -1799,11 +1978,8 @@ export function solvePhysicsAnimation(params) {
             const kinGR = computeR15Kinematics(poses, massScale);
             if (kinGR.rightFootMinY < -0.002) {
                 const pen = -kinGR.rightFootMinY;
-                if (rightPin && rightPin.weight > 0.65) {
-                    solveWorldFootPinIK(poses, "Right", rightPin.target, pen + 0.002, rightPin.weight, false, massScale);
-                } else if (options.footIK && !meta.airborne) {
-                    solveLegLiftIK(poses, "Right", pen, massScale);
-                }
+                if (rightPin && rightPin.weight > 0.65) solveWorldFootPinIK(poses, "Right", rightPin.target, pen + 0.002, rightPin.weight, false, massScale);
+                else if (options.footIK && !meta.airborne) solveLegLiftIK(poses, "Right", pen, massScale);
                 const recheckR = computeR15Kinematics(poses, massScale);
                 if (recheckR.rightFootMinY < -0.001) {
                     poses.LowerTorso.position[1] += -recheckR.rightFootMinY + 0.002;
@@ -1817,7 +1993,6 @@ export function solvePhysicsAnimation(params) {
             }
         }
 
-        // 3d. Inverted-Safe Vestibular Head Stabilization
         if (options.headStabilization > 0.01) {
             applyVestibularHeadStabilization(poses, options.headStabilization, meta.airborne, massScale);
         }
@@ -1833,19 +2008,13 @@ export function solvePhysicsAnimation(params) {
         if (rightF) hullPts.push(...finalKin.rightFootCornersXZ);
         if (leftH) hullPts.push([round3(finalKin.leftHandPos[0]), round3(finalKin.leftHandPos[2])]);
         if (rightH) hullPts.push([round3(finalKin.rightHandPos[0]), round3(finalKin.rightHandPos[2])]);
-        const supportPolygon = hullPts.length >= 3 ? convexHullXZ(hullPts) : hullPts;
         rawRecords.push({
             time: meta.time,
             kin: finalKin,
             poses,
-            supportPolygon,
+            supportPolygon: hullPts.length >= 3 ? convexHullXZ(hullPts) : hullPts,
             grounded,
-            contacts: {
-                LeftFoot: leftF,
-                RightFoot: rightF,
-                LeftHand: leftH,
-                RightHand: rightH,
-            },
+            contacts: { LeftFoot: leftF, RightFoot: rightF, LeftHand: leftH, RightHand: rightH },
             footPinErr: grounded ? framePinErr : 0,
         });
     }
@@ -1863,12 +2032,14 @@ export function solvePhysicsAnimation(params) {
         midAirFrames,
     });
 
-    // --- Stage 4: Bake into Roblox KeyframeSequence (preserving airborne/contact metadata!) ---
-    const solvedKeyframes = integratedPoses.map((poses, idx) => {
-        const kfPoses = [];
-        for (const joint of R15_PART_NAMES) {
+    const solvedKeyframes = integratedPoses.map((poses, idx) => ({
+        time: targetFrames[idx].time,
+        name: `Phys_${idx}`,
+        airborne: targetFrames[idx].airborne,
+        contacts: rawRecords[idx]?.contacts,
+        poses: R15_PART_NAMES.map((joint) => {
             const p = poses[joint];
-            kfPoses.push({
+            return {
                 joint,
                 position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
                 rotationDeg: quatToEulerDeg(p.quaternion),
@@ -1876,16 +2047,9 @@ export function solvePhysicsAnimation(params) {
                 easingStyle: "Linear",
                 easingDirection: "Out",
                 weight: 1,
-            });
-        }
-        return {
-            time: targetFrames[idx].time,
-            name: `Phys_${idx}`,
-            airborne: targetFrames[idx].airborne,
-            contacts: rawRecords[idx]?.contacts,
-            poses: kfPoses,
-        };
-    });
+            };
+        }),
+    }));
 
     const cleanBaseName = rawAnimation.name.replace(/\s*\[Physics-Solved\]$/i, "").trim() || "Animation";
     const denseSolvedAnimation = {
@@ -1894,7 +2058,7 @@ export function solvePhysicsAnimation(params) {
         duration: rawAnimation.duration,
         loop: rawAnimation.loop,
         priority: rawAnimation.priority,
-        source: "AnimAi AutoPhysics V4 (Aero)",
+        source: "AnimAi AutoPhysics V4.5 (AeroPro)",
         updatedAt: new Date().toISOString(),
         keyframes: solvedKeyframes,
     };

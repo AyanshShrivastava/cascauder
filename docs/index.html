@@ -268,6 +268,10 @@
       <!-- Left General Sidebar -->
       <aside id="sidebar" class="sidebar" aria-label="Studio sidebar">
         <div class="sidebar-top">
+          <div class="mode-switch" role="tablist" aria-label="Workspace mode">
+            <button id="btn-mode-compose" class="mode-switch-btn active" type="button" role="tab" aria-selected="true">AI Prompt</button>
+            <button id="btn-mode-studio" class="mode-switch-btn" type="button" role="tab" aria-selected="false">Pose Studio</button>
+          </div>
           <button id="btn-new-session" class="btn btn-primary btn-full" type="button">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -370,6 +374,28 @@
                   />
                   <span id="duration-parsed" class="duration-parsed tabular">1.20s</span>
                 </div>
+
+                <!-- FPS Selector (supports 30, 60, 120, 240, or custom 12-240) -->
+                <div class="fps-field" title="Output physics bake frame rate (12 – 240 FPS)">
+                  <span class="fps-tag">FPS</span>
+                  <select id="compose-fps" class="fps-select tabular" aria-label="Target frame rate">
+                    <option value="30">30</option>
+                    <option value="60" selected>60</option>
+                    <option value="120">120</option>
+                    <option value="240">240</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                  <input
+                    id="compose-fps-custom"
+                    class="fps-custom-input tabular hidden"
+                    type="number"
+                    min="12"
+                    max="240"
+                    step="1"
+                    value="90"
+                    aria-label="Custom FPS"
+                  />
+                </div>
               </div>
 
               <div class="composer-actions">
@@ -408,9 +434,9 @@
           <div id="compose-status" class="inline-notice hidden" role="status" aria-live="polite"></div>
 
           <div class="pipeline-caption">
-            <span>Gemini drafts key &amp; mid-air poses</span>
+            <span>Gemini + pose tools draft &amp; validate key poses</span>
             <span aria-hidden="true">→</span>
-            <span>AutoPhysics V4 solves weight, aero drag, 3-axis L=I·ω &amp; foot IK</span>
+            <span>AutoPhysics V4.5 solves weight, lift, Magnus, drag &amp; IK up to 240 FPS</span>
             <span aria-hidden="true">→</span>
             <span>Preview in Three.js &amp; export .fbx</span>
           </div>
@@ -447,6 +473,9 @@
                 <button class="seg-btn" type="button" data-cam="back">Back</button>
                 <button class="seg-btn" type="button" data-cam="top">Top</button>
               </div>
+              <button id="btn-edit-in-studio" class="btn btn-secondary btn-sm" type="button" title="Tweak the base poses directly in Pose Studio">
+                Edit in Studio
+              </button>
               <button id="btn-back-compose" class="btn btn-secondary btn-sm" type="button">
                 New prompt
               </button>
@@ -623,11 +652,25 @@
                   </span>
                   <input id="ap-spring" type="range" min="80" max="320" step="10" value="190" />
                 </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Airfoil lift (CL)</span>
+                    <strong id="ap-lift-val" class="tabular">0.34</strong>
+                  </span>
+                  <input id="ap-lift" type="range" min="0" max="0.85" step="0.02" value="0.34" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Headwind / tailwind</span>
+                    <strong id="ap-wind-val" class="tabular">0 st/s</strong>
+                  </span>
+                  <input id="ap-wind" type="range" min="-25" max="25" step="1" value="0" />
+                </label>
               </div>
               <div class="ap-footer">
                 <label class="ap-check">
                   <input id="ap-momentum" type="checkbox" checked />
-                  <span>Conserve 3-axis angular momentum (L = I·ω) &amp; aero drag</span>
+                  <span>Conserve 3-axis angular momentum (L = I·ω), lift &amp; Magnus spin</span>
                 </label>
                 <div class="ap-actions">
                   <button id="btn-ap-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
@@ -731,6 +774,193 @@
           </div>
 
           <div id="preview-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
+        </section>
+
+        <!-- View C: Interactive Pose Studio Mode (Manual Keyframe Blocking -> AutoPhysics In-Betweens) -->
+        <section id="view-studio" class="pose-studio-view hidden">
+          <div class="preview-topbar">
+            <div class="preview-title-group">
+              <input
+                id="studio-anim-name"
+                class="preview-title-input"
+                type="text"
+                value="Custom Studio Motion"
+                maxlength="64"
+                aria-label="Studio animation title"
+              />
+              <div class="preview-meta tabular">
+                <span>Pose-to-pose blocking</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="studio-pose-count">2 poses</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="studio-duration-meta">1.20s</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="studio-score-meta">Score: —</span>
+              </div>
+            </div>
+            <div class="preview-tools">
+              <div class="fps-field" title="Solve in-between physics frames (12 – 240 FPS)">
+                <span class="fps-tag">FPS</span>
+                <select id="studio-fps" class="fps-select tabular" aria-label="Studio output FPS">
+                  <option value="30">30</option>
+                  <option value="60" selected>60</option>
+                  <option value="120">120</option>
+                  <option value="240">240</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <input
+                  id="studio-fps-custom"
+                  class="fps-custom-input tabular hidden"
+                  type="number"
+                  min="12"
+                  max="240"
+                  step="1"
+                  value="90"
+                  aria-label="Studio custom FPS"
+                />
+              </div>
+              <button id="btn-studio-validate" class="btn btn-secondary btn-sm" type="button">
+                Check poses
+              </button>
+              <button id="btn-studio-solve" class="btn btn-primary btn-sm" type="button">
+                Solve physics in-betweens →
+              </button>
+            </div>
+          </div>
+
+          <div class="studio-grid">
+            <!-- Left: Shared Live 3D Rig Stage + Pose Timeline Strip -->
+            <div class="studio-stage-col">
+              <div class="stage-card">
+                <div id="studio-viewport" class="three-viewport studio-viewport">
+                  <div class="viewport-hint" aria-hidden="true">Drag to orbit · Scroll to zoom · Pose updates live</div>
+                </div>
+                <div class="studio-pose-strip-wrap">
+                  <div class="studio-strip-head">
+                    <span class="sidebar-label">Key poses (in-betweens solved automatically)</span>
+                    <div class="studio-strip-btns">
+                      <button id="btn-studio-add-pose" class="btn btn-secondary btn-sm" type="button">+ Add pose</button>
+                      <button id="btn-studio-dup-pose" class="btn btn-ghost btn-sm" type="button">Duplicate</button>
+                      <button id="btn-studio-del-pose" class="btn btn-ghost btn-sm" type="button">Delete</button>
+                    </div>
+                  </div>
+                  <div id="studio-pose-list" class="studio-pose-list" role="listbox" aria-label="Studio key poses"></div>
+                </div>
+              </div>
+              <div id="studio-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
+            </div>
+
+            <!-- Right: Joint Pose & Contact Inspector -->
+            <aside class="studio-inspector stage-card" aria-label="Joint pose editor">
+              <div class="inspector-section">
+                <div class="ap-label-row">
+                  <span class="sidebar-label">Selected key pose</span>
+                  <strong id="studio-active-pose-label" class="tabular">Pose 1</strong>
+                </div>
+                <div class="inspector-row-2">
+                  <label class="ap-control">
+                    <span>Timestamp (s)</span>
+                    <input id="studio-pose-time" class="input tabular" type="number" min="0" max="10" step="0.05" value="0" />
+                  </label>
+                  <label class="ap-control">
+                    <span>Mood physics</span>
+                    <select id="studio-mood" class="select">
+                      <option value="general">General (72 kg)</option>
+                      <option value="fighting">Fighting (86 kg)</option>
+                      <option value="soft">Soft (54 kg)</option>
+                      <option value="energetic">Energetic (62 kg)</option>
+                      <option value="stealth">Stealth (78 kg)</option>
+                      <option value="cinematic">Cinematic (82 kg)</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="inspector-checks">
+                  <label class="ap-check">
+                    <input id="studio-pose-airborne" type="checkbox" />
+                    <span>Airborne / Mid-air move</span>
+                  </label>
+                  <label class="ap-check">
+                    <input id="studio-pose-lfoot" type="checkbox" checked />
+                    <span>Left foot pinned</span>
+                  </label>
+                  <label class="ap-check">
+                    <input id="studio-pose-rfoot" type="checkbox" checked />
+                    <span>Right foot pinned</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="inspector-section">
+                <label class="ap-control">
+                  <span class="sidebar-label">R15 Joint</span>
+                  <select id="studio-joint-select" class="select">
+                    <optgroup label="Core &amp; Head">
+                      <option value="LowerTorso" selected>LowerTorso (Hips + Root Move)</option>
+                      <option value="UpperTorso">UpperTorso (Spine / Chest)</option>
+                      <option value="Head">Head</option>
+                    </optgroup>
+                    <optgroup label="Right Arm">
+                      <option value="RightUpperArm">RightUpperArm</option>
+                      <option value="RightLowerArm">RightLowerArm (Elbow)</option>
+                      <option value="RightHand">RightHand</option>
+                    </optgroup>
+                    <optgroup label="Left Arm">
+                      <option value="LeftUpperArm">LeftUpperArm</option>
+                      <option value="LeftLowerArm">LeftLowerArm (Elbow)</option>
+                      <option value="LeftHand">LeftHand</option>
+                    </optgroup>
+                    <optgroup label="Right Leg">
+                      <option value="RightUpperLeg">RightUpperLeg (Hip)</option>
+                      <option value="RightLowerLeg">RightLowerLeg (Knee)</option>
+                      <option value="RightFoot">RightFoot</option>
+                    </optgroup>
+                    <optgroup label="Left Leg">
+                      <option value="LeftUpperLeg">LeftUpperLeg (Hip)</option>
+                      <option value="LeftLowerLeg">LeftLowerLeg (Knee)</option>
+                      <option value="LeftFoot">LeftFoot</option>
+                    </optgroup>
+                  </select>
+                </label>
+
+                <div class="slider-stack">
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Rotate X (Pitch)</span><strong id="studio-rx-val" class="tabular">0°</strong></span>
+                    <input id="studio-rx" type="range" min="-180" max="180" step="1" value="0" />
+                  </label>
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Rotate Y (Yaw)</span><strong id="studio-ry-val" class="tabular">0°</strong></span>
+                    <input id="studio-ry" type="range" min="-180" max="180" step="1" value="0" />
+                  </label>
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Rotate Z (Roll)</span><strong id="studio-rz-val" class="tabular">0°</strong></span>
+                    <input id="studio-rz" type="range" min="-180" max="180" step="1" value="0" />
+                  </label>
+                </div>
+
+                <div id="studio-pos-controls" class="slider-stack">
+                  <span class="sidebar-label">Hip world offset (studs)</span>
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Offset X (Side)</span><strong id="studio-px-val" class="tabular">0.00</strong></span>
+                    <input id="studio-px" type="range" min="-4" max="4" step="0.05" value="0" />
+                  </label>
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Offset Y (Jump / Crouch)</span><strong id="studio-py-val" class="tabular">0.00</strong></span>
+                    <input id="studio-py" type="range" min="-1.5" max="5" step="0.05" value="0" />
+                  </label>
+                  <label class="ap-control">
+                    <span class="ap-label-row"><span>Offset Z (Forward = -)</span><strong id="studio-pz-val" class="tabular">0.00</strong></span>
+                    <input id="studio-pz" type="range" min="-6" max="6" step="0.05" value="0" />
+                  </label>
+                </div>
+
+                <div class="inspector-btn-row">
+                  <button id="btn-studio-mirror" class="btn btn-secondary btn-sm" type="button">Mirror L↔R</button>
+                  <button id="btn-studio-reset-joint" class="btn btn-ghost btn-sm" type="button">Reset joint</button>
+                  <button id="btn-studio-reset-pose" class="btn btn-ghost btn-sm" type="button">Reset pose</button>
+                </div>
+              </div>
+            </aside>
+          </div>
         </section>
       </main>
     </div>

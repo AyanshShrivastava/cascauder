@@ -1834,6 +1834,420 @@ textarea {
   }
 }
 
+/* ==========================================================================
+   Workspace Mode Switch, FPS Selector & Interactive Pose Studio Mode
+   ========================================================================== */
+
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--divider);
+  margin-bottom: 10px;
+}
+
+.mode-switch-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mode-switch-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}
+
+.fps-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+.fps-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.fps-select {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.fps-custom-input {
+  width: 50px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  padding: 0 4px;
+}
+
+.pose-studio-view {
+  width: min(1360px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 380px);
+  gap: 16px;
+  align-items: start;
+}
+
+.studio-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.studio-viewport {
+  height: clamp(390px, 52vh, 560px);
+}
+
+.studio-pose-strip-wrap {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--divider);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.studio-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.studio-strip-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-pose-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pose-card {
+  flex: 0 0 auto;
+  min-width: 112px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pose-card:hover {
+  border-color: var(--accent);
+}
+
+.pose-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.pose-card strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.pose-card span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pose-card .pose-air-tag {
+  color: #8b5cf6;
+  font-weight: 600;
+}
+
+.studio-inspector {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.inspector-section:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.inspector-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 10px;
+}
+
+.inspector-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slider-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inspector-btn-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1040px) {
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Polished SaaS Motion & Micro-Interactions
+   ========================================================================== */
+
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes logoFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes stepReveal {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes toastIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes metricFlash {
+  0% {
+    background-color: color-mix(in srgb, var(--accent) 12%, var(--surface-subtle));
+  }
+  100% {
+    background-color: var(--surface-subtle);
+  }
+}
+
+@keyframes subtlePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+.view-enter {
+  animation: viewEnter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.welcome-logo {
+  animation: logoFloat 5.2s ease-in-out infinite;
+}
+
+.welcome-step {
+  animation: stepReveal 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.welcome-step:nth-child(2) {
+  animation-delay: 70ms;
+}
+.welcome-step:nth-child(3) {
+  animation-delay: 140ms;
+}
+
+.mpc-dot {
+  animation: subtlePulse 2.8s ease-in-out infinite;
+}
+
+.metric-flash {
+  animation: metricFlash 620ms ease-out;
+}
+
+.toast:not(.hidden) {
+  animation: toastIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Primary CTA lift & soft sheen */
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, box-shadow 180ms ease;
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.22) 50%, transparent 75%);
+  transform: translateX(-115%);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn-primary:hover:not(:disabled)::after {
+  transform: translateX(115%);
+}
+
+.btn-secondary:hover:not(:disabled),
+.btn-mic:hover:not(:disabled),
+.btn-theme:hover {
+  transform: translateY(-1px);
+}
+
+.pose-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-xs);
+}
+
+.pose-card.active {
+  transform: translateY(-1px);
+}
+
+.scrubber::-webkit-slider-thumb {
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+.scrubber:hover::-webkit-slider-thumb,
+.scrubber:active::-webkit-slider-thumb {
+  transform: scale(1.22);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.ap-control input[type="range"]::-webkit-slider-thumb {
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ap-control input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+.nav-item-btn {
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+.nav-item-btn:hover {
+  transform: translateX(2px);
+}
+
+/* Balance 10 AutoPhysics sliders into 2 crisp rows of 5 on desktop */
+@media (min-width: 1120px) {
+  .ap-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.inline-notice:not(.hidden) {
+  animation: viewEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.action-panel,
+.export-panel,
+.refine-card {
+  transition: border-color 180ms ease, box-shadow 200ms ease, transform 180ms ease;
+}
+
+.action-panel:hover,
+.export-panel:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.mood-btn,
+.seg-btn,
+.mode-switch-btn {
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.mood-btn:active,
+.seg-btn:active,
+.mode-switch-btn:active {
+  transform: scale(0.96);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -36,7 +36,7 @@ function safeName(raw) {
  */
 export function generateFbxAscii(animation, options = {}) {
   const animName = safeName(options.name || animation?.name || "AnimAi_Animation");
-  const fps = Math.max(12, Math.min(60, Number(options.fps || 30)));
+  const fps = Math.max(12, Math.min(240, Math.round(Number(options.fps || 30))));
   const duration = Math.max(0.05, Number(animation?.duration || 1.0));
   const keyframes = Array.isArray(animation?.keyframes) ? animation.keyframes : [];
 

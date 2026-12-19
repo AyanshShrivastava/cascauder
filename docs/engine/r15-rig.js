@@ -301,6 +301,7 @@ const OVERLAY_COLORS = {
   velocity: 0x22d3ee,
   grf: 0x10b981,
   drag: 0xa855f7,
+  lift: 0x38bdf8,
 };
 
 function pointInPolygon(point, polygon) {
@@ -321,7 +322,7 @@ function pointInPolygon(point, polygon) {
 }
 
 const CONTACT_JOINTS = ["LeftFoot", "RightFoot", "LeftHand", "RightHand"];
-const TRAJECTORY_MAX_POINTS = 512;
+const TRAJECTORY_MAX_POINTS = 2400;
 
 export function createPhysicsOverlay() {
   const group = new THREE.Group();
@@ -598,6 +599,27 @@ export function createPhysicsOverlay() {
   });
   group.add(dragArrow);
 
+  // Aerodynamic lift vector arrow (sky blue) showing airfoil lift on angled jumps & glides
+  const liftArrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(),
+    0.8,
+    OVERLAY_COLORS.lift,
+    0.22,
+    0.14
+  );
+  liftArrow.visible = false;
+  liftArrow.traverse((obj) => {
+    if (obj.material) {
+      obj.material.depthTest = false;
+      obj.material.depthWrite = false;
+      obj.material.transparent = true;
+      obj.material.opacity = 0.88;
+      obj.renderOrder = 8;
+    }
+  });
+  group.add(liftArrow);
+
   const tmpVec = new THREE.Vector3();
   const tmpPlumb = new THREE.Vector3();
   const groundY = 0.02;
@@ -788,6 +810,19 @@ export function createPhysicsOverlay() {
       dragArrow.setLength(Math.max(0.45, Math.min(2.8, Math.sqrt(dragN) * 0.22)), 0.24, 0.15);
     } else {
       dragArrow.visible = false;
+    }
+
+    // Aerodynamic lift vector arrow (sky blue)
+    const liftForce = Array.isArray(best.liftForce) ? best.liftForce : null;
+    const liftN = Number(best.liftN || 0);
+    if (liftForce && liftN > 0.35) {
+      liftArrow.visible = true;
+      liftArrow.position.set(com[0], com[1], com[2]);
+      tmpVec.set(liftForce[0], liftForce[1], liftForce[2]).normalize();
+      liftArrow.setDirection(tmpVec);
+      liftArrow.setLength(Math.max(0.45, Math.min(2.6, Math.sqrt(liftN) * 0.24)), 0.22, 0.14);
+    } else {
+      liftArrow.visible = false;
     }
 
     // Contact rings at joint world positions projected on floor

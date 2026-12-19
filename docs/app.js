@@ -20,6 +20,7 @@ import {
   createStudioEnvironment,
 } from "./engine/r15-rig.js";
 import {
+  eulerDegToQuat,
   R15_PART_NAMES,
   samplePoseFast,
   wrapTimestamp,
@@ -28,6 +29,12 @@ import {
   DEFAULT_PHYSICS_OPTIONS,
   solvePhysicsAnimation,
 } from "./engine/physics-solver.js";
+import {
+  GEMINI_POSE_TOOLS,
+  dispatchGeminiPoseTool,
+  executeValidateR15Poses,
+  repairBlockingPoses,
+} from "./engine/pose-tools.js";
 import { generateFbxAscii } from "./engine/fbx-exporter.js";
 
 /* ==========================================================================
@@ -65,6 +72,8 @@ const MOOD_PROFILES = {
       gravity: 35,
       airDensity: 1.225,
       dragCoefficient: 0.95,
+      liftCoefficient: 0.34,
+      magnusScale: 0.42,
       aerialControl: 0.6,
       balanceStrength: 0.78,
       secondaryStiffness: 190,
@@ -85,6 +94,8 @@ const MOOD_PROFILES = {
       gravity: 44,
       airDensity: 1.225,
       dragCoefficient: 0.78,
+      liftCoefficient: 0.22,
+      magnusScale: 0.36,
       aerialControl: 0.76,
       balanceStrength: 0.86,
       secondaryStiffness: 300,
@@ -105,6 +116,8 @@ const MOOD_PROFILES = {
       gravity: 24,
       airDensity: 1.35,
       dragCoefficient: 1.3,
+      liftCoefficient: 0.62,
+      magnusScale: 0.28,
       aerialControl: 0.42,
       balanceStrength: 0.82,
       secondaryStiffness: 105,
@@ -125,6 +138,8 @@ const MOOD_PROFILES = {
       gravity: 30,
       airDensity: 1.225,
       dragCoefficient: 1.05,
+      liftCoefficient: 0.42,
+      magnusScale: 0.58,
       aerialControl: 0.88,
       balanceStrength: 0.68,
       secondaryStiffness: 235,
@@ -145,6 +160,8 @@ const MOOD_PROFILES = {
       gravity: 40,
       airDensity: 1.225,
       dragCoefficient: 0.85,
+      liftCoefficient: 0.18,
+      magnusScale: 0.22,
       aerialControl: 0.65,
       balanceStrength: 0.94,
       secondaryStiffness: 260,
@@ -165,6 +182,8 @@ const MOOD_PROFILES = {
       gravity: 26,
       airDensity: 1.3,
       dragCoefficient: 1.22,
+      liftCoefficient: 0.54,
+      magnusScale: 0.5,
       aerialControl: 0.82,
       balanceStrength: 0.76,
       secondaryStiffness: 145,
@@ -182,12 +201,29 @@ const MOOD_PROFILES = {
    2. Application State
    ========================================================================== */
 
+function makeNeutralStudioPose(time, name) {
+  return {
+    time,
+    name,
+    airborne: false,
+    contacts: { LeftFoot: true, RightFoot: true },
+    poses: R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => ({
+      joint,
+      position: [0, 0, 0],
+      rotationDeg: [0, 0, 0],
+    })),
+  };
+}
+
 const state = {
   screen: "welcome", // welcome | apikey | studio
-  studioView: "compose", // compose | preview
+  studioView: "compose", // compose | preview | studio
   theme: loadTheme(),
   mood: "general",
   refineMood: "general",
+  currentFps: 60,
+  lastPoseScore: null,
+  lastToolCalls: [],
 
   // Active animation data (full real 16-bone R15 SyncedAnimation)
   activeSessionId: null,
@@ -197,6 +233,14 @@ const state = {
   blockingPoses: null,
   viewMode: "physics", // physics | raw
   savedForCurrent: false,
+
+  // Pose Studio blocking data
+  studioPoses: [
+    makeNeutralStudioPose(0, "Pose 1"),
+    makeNeutralStudioPose(1.2, "Pose 2"),
+  ],
+  studioSelectedPoseIdx: 0,
+  studioSelectedJoint: "LowerTorso",
 
   // Saved sessions in localStorage
   savedSessions: loadSessions(),
@@ -253,6 +297,8 @@ const dom = {
   btnClearApiKey: $("btn-clear-apikey"),
 
   // Sidebar
+  btnModeCompose: $("btn-mode-compose"),
+  btnModeStudio: $("btn-mode-studio"),
   btnNewSession: $("btn-new-session"),
   savedList: $("saved-list"),
   savedCount: $("saved-count"),
@@ -272,6 +318,7 @@ const dom = {
   // Views inside Studio
   viewCompose: $("view-compose"),
   viewPreview: $("view-preview"),
+  viewStudio: $("view-studio"),
 
   // Compose
   promptTextarea: $("prompt-textarea"),
@@ -281,6 +328,8 @@ const dom = {
   moodPhysicsText: $("mood-physics-text"),
   composeDuration: $("compose-duration"),
   durationParsed: $("duration-parsed"),
+  composeFps: $("compose-fps"),
+  composeFpsCustom: $("compose-fps-custom"),
   btnSpeak: $("btn-speak"),
   speakLabel: $("speak-label"),
   btnGenerate: $("btn-generate"),
@@ -294,6 +343,7 @@ const dom = {
   metaFrames: $("meta-frames"),
   metaSource: $("meta-source"),
   camBtns: Array.from(document.querySelectorAll("[data-cam]")),
+  btnEditInStudio: $("btn-edit-in-studio"),
   btnBackCompose: $("btn-back-compose"),
   threeViewport: $("three-viewport"),
   threeCanvas: $("three-canvas"),
@@ -323,7 +373,7 @@ const dom = {
   statSlide: $("stat-slide"),
   statAir: $("stat-air"),
 
-  // AutoPhysics V4 tuning drawer
+  // AutoPhysics V4.5 tuning drawer
   btnPhysicsDrawer: $("btn-physics-drawer"),
   autophysicsDrawer: $("autophysics-drawer"),
   apMass: $("ap-mass"),
@@ -342,9 +392,52 @@ const dom = {
   apCushionVal: $("ap-cushion-val"),
   apSpring: $("ap-spring"),
   apSpringVal: $("ap-spring-val"),
+  apLift: $("ap-lift"),
+  apLiftVal: $("ap-lift-val"),
+  apWind: $("ap-wind"),
+  apWindVal: $("ap-wind-val"),
   apMomentum: $("ap-momentum"),
   btnApReset: $("btn-ap-reset"),
   btnApResolve: $("btn-ap-resolve"),
+
+  // Pose Studio Mode
+  studioAnimName: $("studio-anim-name"),
+  studioPoseCount: $("studio-pose-count"),
+  studioDurationMeta: $("studio-duration-meta"),
+  studioScoreMeta: $("studio-score-meta"),
+  studioFps: $("studio-fps"),
+  studioFpsCustom: $("studio-fps-custom"),
+  btnStudioValidate: $("btn-studio-validate"),
+  btnStudioSolve: $("btn-studio-solve"),
+  studioViewport: $("studio-viewport"),
+  btnStudioAddPose: $("btn-studio-add-pose"),
+  btnStudioDupPose: $("btn-studio-dup-pose"),
+  btnStudioDelPose: $("btn-studio-del-pose"),
+  studioPoseList: $("studio-pose-list"),
+  studioNotice: $("studio-notice"),
+  studioActivePoseLabel: $("studio-active-pose-label"),
+  studioPoseTime: $("studio-pose-time"),
+  studioMood: $("studio-mood"),
+  studioPoseAirborne: $("studio-pose-airborne"),
+  studioPoseLFoot: $("studio-pose-lfoot"),
+  studioPoseRFoot: $("studio-pose-rfoot"),
+  studioJointSelect: $("studio-joint-select"),
+  studioRx: $("studio-rx"),
+  studioRxVal: $("studio-rx-val"),
+  studioRy: $("studio-ry"),
+  studioRyVal: $("studio-ry-val"),
+  studioRz: $("studio-rz"),
+  studioRzVal: $("studio-rz-val"),
+  studioPosControls: $("studio-pos-controls"),
+  studioPx: $("studio-px"),
+  studioPxVal: $("studio-px-val"),
+  studioPy: $("studio-py"),
+  studioPyVal: $("studio-py-val"),
+  studioPz: $("studio-pz"),
+  studioPzVal: $("studio-pz-val"),
+  btnStudioMirror: $("btn-studio-mirror"),
+  btnStudioResetJoint: $("btn-studio-reset-joint"),
+  btnStudioResetPose: $("btn-studio-reset-pose"),
 
   // Approval, Refine, Export
   approvalCard: $("approval-card"),
@@ -557,8 +650,9 @@ function ensureThreeScene() {
   physicsOverlay = createPhysicsOverlay();
   scene.add(physicsOverlay.group);
 
-  const w = Math.max(300, dom.threeViewport.clientWidth || 800);
-  const h = Math.max(260, dom.threeViewport.clientHeight || 440);
+  const host = dom.threeCanvas.parentElement || dom.threeViewport;
+  const w = Math.max(300, host.clientWidth || 800);
+  const h = Math.max(260, host.clientHeight || 440);
 
   camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 120);
   renderer = new THREE.WebGLRenderer({
@@ -583,12 +677,22 @@ function ensureThreeScene() {
 
   const resizeObserver = new ResizeObserver(() => resizeThreeViewport());
   resizeObserver.observe(dom.threeViewport);
+  if (dom.studioViewport) resizeObserver.observe(dom.studioViewport);
+}
+
+function mountCanvasIn(container) {
+  if (!container || !dom.threeCanvas) return;
+  if (dom.threeCanvas.parentElement !== container) {
+    container.insertBefore(dom.threeCanvas, container.firstChild);
+  }
+  resizeThreeViewport();
 }
 
 function resizeThreeViewport() {
   if (!renderer || !camera) return;
-  const w = Math.max(260, dom.threeViewport.clientWidth);
-  const h = Math.max(240, dom.threeViewport.clientHeight);
+  const host = dom.threeCanvas.parentElement || dom.threeViewport;
+  const w = Math.max(260, host.clientWidth || 640);
+  const h = Math.max(240, host.clientHeight || 360);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
@@ -725,7 +829,36 @@ function updateDurationPreview() {
   return parsed;
 }
 
-async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
+function resolveFps(selectEl, customEl) {
+  if (!selectEl) return 60;
+  const v = selectEl.value;
+  if (customEl) customEl.classList.toggle("hidden", v !== "custom");
+  if (v === "custom") {
+    const num = Math.round(Number(customEl?.value) || 90);
+    return Math.max(12, Math.min(240, num));
+  }
+  const parsed = Math.round(Number(v) || 60);
+  return Math.max(12, Math.min(240, parsed));
+}
+
+function syncFpsControls(fps) {
+  const safe = Math.max(12, Math.min(240, Math.round(Number(fps) || 60)));
+  state.currentFps = safe;
+  const preset = ["30", "60", "120", "240"].includes(String(safe)) ? String(safe) : "custom";
+  [
+    [dom.composeFps, dom.composeFpsCustom],
+    [dom.studioFps, dom.studioFpsCustom],
+  ].forEach(([sel, inp]) => {
+    if (!sel) return;
+    sel.value = preset;
+    if (inp) {
+      inp.classList.toggle("hidden", preset !== "custom");
+      if (preset === "custom") inp.value = String(safe);
+    }
+  });
+}
+
+async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onToolStatus }) {
   const apiKey = getApiKey();
   if (!apiKey) throw new Error("NO_KEY");
 
@@ -736,15 +869,18 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const sysPrompt = [
-    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V4 solver (with real character mass, quadratic aerial aerodynamics, 3-axis angular momentum conservation L=I·ω, and mid-air counter-torque).",
-    "The solver computes CoM balance, RK2 gravity+drag arcs, mid-air limb reaction torque, aerodynamic limb trail, 240Hz spring-damper dynamics, multi-frame takeoff crouch, kinetic-energy landing cushion, and 2-bone foot pin IK.",
+    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V4.5 (AeroPro) solver (real character mass, anisotropic drag, airfoil lift, Magnus spin, 3-axis angular momentum L=I·ω, anatomical joint clamping, grounded counter-twist, and Foot Pin IK).",
+    "You have pose engineering tools available:",
+    "- Call `get_pose_archetype_guide` when authoring jumps, backflips, flying kicks, parkour vaults, sword combos, or sprints for clean anatomical angles.",
+    "- Call `compute_aerial_arc` to verify realistic drag-shifted jump apex and hang time.",
+    "- Call `validate_r15_poses` on your candidate blocking poses before responding to catch hyperextended knees/elbows or floor clipping.",
     "Author 4 to 7 clean, expressive sparse blocking poses in pure JSON.",
     "Valid joints: LowerTorso, UpperTorso, Head, LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand, LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot.",
     "Roblox coordinate conventions (character faces -Z):",
-    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward; positive LowerTorso position[1] lifts hips off floor (jump).",
+    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward (NEVER positive knee rx); positive elbow rx bends arm forward (NEVER negative elbow rx); positive LowerTorso position[1] lifts hips off floor (jump).",
     "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips.",
     "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, leaps, flips, vaults, flying kicks, and mid-air slashes.",
-    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose such as tucked flip, twisted slash, or flying kick with LowerTorso position[1] between 1.4 and 3.8 studs and both feet false) followed by a grounded landing crouch pose.",
+    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose with LowerTorso position[1] between 1.4 and 3.8 studs and both feet false) followed by a grounded landing crouch pose.",
     "Respond ONLY with raw valid JSON matching this schema:",
     `{"name": string, "loop": boolean, "blockingPoses": [{"time": number, "name": string, "airborne": boolean, "contacts": {"LeftFoot": boolean, "RightFoot": boolean}, "poses": [{"joint": string, "position": [number,number,number], "rotationDeg": [number,number,number]}]}]}`,
   ].join("\n");
@@ -760,52 +896,95 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
     .filter(Boolean)
     .join("\n\n");
 
-  // Gemma 3 does not support systemInstruction or responseMimeType on generateContent
+  // Gemma 3 does not support systemInstruction, responseMimeType, or native tools
   const isLegacyGemma = /^gemma-3/i.test(model);
-  const requestBody = isLegacyGemma
-    ? {
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: `${sysPrompt}\n\n${userParts}` }],
+  let useTools = !isLegacyGemma;
+  const toolCallsUsed = [];
+
+  const contents = isLegacyGemma
+    ? [{ role: "user", parts: [{ text: `${sysPrompt}\n\n${userParts}` }] }]
+    : [{ role: "user", parts: [{ text: userParts }] }];
+
+  const callApi = async (withTools) => {
+    const body = isLegacyGemma
+      ? {
+          contents,
+          generationConfig: { temperature: 0.45 },
+        }
+      : {
+          systemInstruction: { parts: [{ text: sysPrompt }] },
+          contents,
+          generationConfig: {
+            temperature: 0.45,
+            ...(withTools ? {} : { responseMimeType: "application/json" }),
           },
-        ],
-        generationConfig: {
-          temperature: 0.5,
-        },
+          ...(withTools ? { tools: GEMINI_POSE_TOOLS } : {}),
+        };
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) detail = errJson.error.message;
+      } catch {
+        // Keep status text
       }
-    : {
-        systemInstruction: { parts: [{ text: sysPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userParts }] }],
-        generationConfig: {
-          temperature: 0.5,
-          responseMimeType: "application/json",
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  };
+
+  let data = null;
+  for (let round = 0; round < 5; round++) {
+    try {
+      data = await callApi(useTools);
+    } catch (err) {
+      if (useTools && err.status === 400 && /tool|function/i.test(err.message || "")) {
+        useTools = false;
+        data = await callApi(false);
+      } else {
+        throw err;
+      }
+    }
+
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const fnCalls = parts.filter((p) => p && p.functionCall);
+    if (!fnCalls.length || !useTools) break;
+
+    contents.push({ role: "model", parts });
+    const responseParts = fnCalls.map((part) => {
+      const { name, args } = part.functionCall;
+      toolCallsUsed.push(name);
+      if (onToolStatus) {
+        const pretty = name.replace(/_/g, " ");
+        onToolStatus(`Using tool: ${pretty}…`);
+      }
+      const result = dispatchGeminiPoseTool(name, args || {}, {
+        duration,
+        physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
+      });
+      return {
+        functionResponse: {
+          name,
+          response: result,
         },
       };
-
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      if (errJson?.error?.message) detail = errJson.error.message;
-    } catch {
-      // Keep status text
-    }
-    throw new Error(detail);
+    });
+    contents.push({ role: "user", parts: responseParts });
   }
 
-  const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const finalParts = data?.candidates?.[0]?.content?.parts || [];
+  const rawText = finalParts.map((p) => p.text || "").join("\n").trim();
   if (!rawText) throw new Error("Empty response from Gemini.");
 
   const stripped = rawText
-    .trim()
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/, "");
@@ -816,13 +995,21 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
     jsonStart >= 0 && jsonEnd > jsonStart ? stripped.slice(jsonStart, jsonEnd + 1) : stripped;
 
   const parsed = JSON.parse(jsonCandidate);
-  const blockingPoses = sanitizeBlockingPoses(parsed.blockingPoses, duration);
+  const sanitized = sanitizeBlockingPoses(parsed.blockingPoses, duration);
+  const repaired = repairBlockingPoses(sanitized, {
+    ...DEFAULT_PHYSICS_OPTIONS,
+    ...profile.physics,
+    ...(state.physicsOverrides || {}),
+  });
 
   return {
     name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim().slice(0, 64) : "AI Motion",
     loop: typeof parsed.loop === "boolean" ? parsed.loop : false,
-    blockingPoses,
+    blockingPoses: repaired.poses,
     model,
+    poseScore: repaired.score,
+    poseFixes: repaired.fixes,
+    toolCallsUsed,
   };
 }
 
@@ -831,9 +1018,10 @@ function renderMoodPhysicsInfo(moodKey = state.mood) {
   const p = { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics, ...(state.physicsOverrides || {}) };
   const massKg = Math.round(p.massKg ?? 72);
   const cd = Number(p.dragCoefficient ?? 0.95).toFixed(2);
+  const cl = Number(p.liftCoefficient ?? 0.34).toFixed(2);
   if (dom.moodPhysicsText) {
     dom.moodPhysicsText.textContent =
-      `${profile.label} physics · ${massKg} kg · ${Math.round(p.gravity)} st/s² · Cd ${cd} aero · ${profile.summary}`;
+      `${profile.label} physics · ${massKg} kg · ${Math.round(p.gravity)} st/s² · Cd ${cd} / CL ${cl} aero · ${profile.summary}`;
   }
   if (dom.spMood) {
     dom.spMood.textContent = profile.label;
@@ -846,8 +1034,10 @@ function renderMoodPhysicsInfo(moodKey = state.mood) {
   }
 }
 
-function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, customPhysics = null }) {
+function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, customPhysics = null, fps = null }) {
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
+  const safeFps = Math.max(12, Math.min(240, Math.round(Number(fps ?? state.currentFps) || 60)));
+  state.currentFps = safeFps;
   const mergedPhysics = {
     ...DEFAULT_PHYSICS_OPTIONS,
     ...profile.physics,
@@ -859,7 +1049,7 @@ function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, cu
     loop,
     priority: mood === "stealth" || (mood === "general" && loop) ? "Movement" : "Action",
     source,
-    fps: 30,
+    fps: safeFps,
     bakeMode: "dense",
     blockingPoses,
     physics: mergedPhysics,
@@ -904,14 +1094,27 @@ function syncAutoPhysicsSliders(opts) {
   const spr = Math.round(p.secondaryStiffness ?? 190);
   dom.apSpring.value = String(spr);
   dom.apSpringVal.textContent = String(spr);
+  if (dom.apLift) {
+    const cl = Number(p.liftCoefficient ?? 0.34);
+    dom.apLift.value = cl.toFixed(2);
+    dom.apLiftVal.textContent = cl.toFixed(2);
+  }
+  if (dom.apWind) {
+    const windZ = Math.round(Array.isArray(p.windVelocity) ? p.windVelocity[2] || 0 : 0);
+    dom.apWind.value = String(windZ);
+    dom.apWindVal.textContent = `${windZ} st/s`;
+  }
   dom.apMomentum.checked = p.conserveAngularMomentum !== false;
 }
 
 function readAutoPhysicsFromDrawer() {
+  const windZ = dom.apWind ? Number(dom.apWind.value) || 0 : 0;
   return {
     massKg: Number(dom.apMass.value) || 72,
     gravity: Number(dom.apGravity.value) || 35,
     dragCoefficient: Number(dom.apDrag.value),
+    liftCoefficient: dom.apLift ? Number(dom.apLift.value) : 0.34,
+    windVelocity: [0, 0, windZ],
     aerialControl: (Number(dom.apAerial.value) || 0) / 100,
     balanceStrength: (Number(dom.apBalance.value) || 0) / 100,
     footLockStrength: (Number(dom.apFootlock.value) || 0) / 100,
@@ -935,10 +1138,13 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     return;
   }
 
+  const targetFps = resolveFps(dom.composeFps, dom.composeFpsCustom);
+  syncFpsControls(targetFps);
+
   state.busy = true;
   dom.btnGenerate.disabled = true;
   dom.btnApplyRefine.disabled = true;
-  dom.generateLabel.textContent = "Working…";
+  dom.generateLabel.textContent = "Drafting…";
   showNotice(dom.composeStatus, "", "");
   showNotice(dom.previewNotice, "", "");
 
@@ -948,19 +1154,27 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
   }
 
   try {
-    dom.generateLabel.textContent = "Drafting poses…";
     const draft = await draftPosesWithGemini({
       prompt: trimmed,
       mood,
       duration,
       existingPoses: isRefine ? state.blockingPoses : null,
+      onToolStatus: (msg) => {
+        dom.generateLabel.textContent = "Tool check…";
+        if (isRefine) dom.solvingLabel.textContent = msg;
+        else showNotice(dom.composeStatus, msg, "");
+      },
     });
 
+    state.lastPoseScore = draft.poseScore ?? null;
+    state.lastToolCalls = draft.toolCallsUsed || [];
+
     // Always run real-world mood-calibrated physics on the AI-drafted poses
-    dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} physics…`;
+    dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} AeroPro physics @ ${targetFps} FPS…`;
     await new Promise((r) => setTimeout(r, 12));
 
-    const sourceLabel = `Gemini (${draft.model}) + AutoPhysics V4 Aero (${MOOD_PROFILES[mood]?.label || "General"})`;
+    const toolNote = draft.toolCallsUsed?.length ? ` · ${draft.toolCallsUsed.length} tools` : "";
+    const sourceLabel = `Gemini (${draft.model})${toolNote} + AutoPhysics V4.5 (${targetFps} FPS)`;
 
     if (!isRefine) state.physicsOverrides = null;
     runPhysicsSolve({
@@ -970,14 +1184,19 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
       mood,
       blockingPoses: draft.blockingPoses,
       source: sourceLabel,
+      fps: targetFps,
     });
 
     state.mood = mood;
     renderMoodPhysicsInfo(mood);
     openPreviewView();
 
+    const fixCount = Number(draft.poseFixes) || 0;
+    const fixNote = fixCount > 0 ? ` Auto-repaired ${fixCount} joint/floor issue(s).` : "";
     if (isRefine) {
-      showNotice(dom.previewNotice, "Updated poses and re-solved mood physics successfully.", "ok");
+      showNotice(dom.previewNotice, `Updated poses and re-solved AeroPro physics at ${targetFps} FPS.${fixNote}`, "ok");
+    } else if (fixNote) {
+      showNotice(dom.previewNotice, `Pose score ${draft.poseScore}/100.${fixNote}`, "ok");
     }
 
     dom.refineCard.classList.add("hidden");
@@ -1096,6 +1315,21 @@ function toggleSpeech(target) {
    8. Screen Routing & UI Rendering
    ========================================================================== */
 
+function triggerViewEnter(el) {
+  if (!el) return;
+  el.classList.remove("view-enter");
+  void el.offsetWidth;
+  el.classList.add("view-enter");
+}
+
+function syncModeTabs() {
+  const isStudio = state.studioView === "studio";
+  dom.btnModeCompose?.classList.toggle("active", !isStudio);
+  dom.btnModeCompose?.setAttribute("aria-selected", String(!isStudio));
+  dom.btnModeStudio?.classList.toggle("active", isStudio);
+  dom.btnModeStudio?.setAttribute("aria-selected", String(isStudio));
+}
+
 function setScreen(screen) {
   state.screen = screen;
   dom.screenWelcome.classList.toggle("hidden", screen !== "welcome");
@@ -1103,19 +1337,25 @@ function setScreen(screen) {
   dom.screenStudio.classList.toggle("hidden", screen !== "studio");
   dom.btnSidebarToggle.classList.toggle("hidden", screen !== "studio");
 
+  if (screen === "welcome") triggerViewEnter(dom.screenWelcome);
   if (screen === "apikey") {
     dom.setupKeyInput.value = getApiKey();
     ensureModelOption(getModel());
     dom.apikeyError.classList.add("hidden");
     updateKeyBadges();
+    triggerViewEnter(dom.screenApiKey);
     setTimeout(() => dom.setupKeyInput.focus(), 30);
   }
   if (screen === "studio") {
     updateKeyBadges();
     renderSidebar();
+    syncModeTabs();
     if (state.studioView === "preview") {
       ensureThreeScene();
-      resizeThreeViewport();
+      mountCanvasIn(dom.threeViewport);
+    } else if (state.studioView === "studio") {
+      ensureThreeScene();
+      mountCanvasIn(dom.studioViewport);
     }
   }
 }
@@ -1124,19 +1364,64 @@ function openComposeView() {
   state.studioView = "compose";
   dom.viewCompose.classList.remove("hidden");
   dom.viewPreview.classList.add("hidden");
+  dom.viewStudio?.classList.add("hidden");
   dom.refineCard.classList.add("hidden");
   showNotice(dom.composeStatus, "", "");
+  syncModeTabs();
+  triggerViewEnter(dom.viewCompose);
   closeMobileSidebar();
 }
 
 function openPreviewView() {
   state.studioView = "preview";
   dom.viewCompose.classList.add("hidden");
+  dom.viewStudio?.classList.add("hidden");
   dom.viewPreview.classList.remove("hidden");
   ensureThreeScene();
-  resizeThreeViewport();
+  mountCanvasIn(dom.threeViewport);
   applyCameraPreset(camera, controls, state.cameraPreset);
+  syncModeTabs();
   syncPreviewUI();
+  triggerViewEnter(dom.viewPreview);
+  closeMobileSidebar();
+}
+
+function openStudioView(posesToLoad = null) {
+  state.studioView = "studio";
+  if (Array.isArray(posesToLoad) && posesToLoad.length >= 2) {
+    state.studioPoses = posesToLoad.map((kf, idx) => ({
+      time: Math.round(Number(kf.time || 0) * 100) / 100,
+      name: kf.name || `Pose ${idx + 1}`,
+      airborne: Boolean(kf.airborne),
+      contacts: {
+        LeftFoot: kf.contacts?.LeftFoot !== false && !kf.airborne,
+        RightFoot: kf.contacts?.RightFoot !== false && !kf.airborne,
+      },
+      poses: R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
+        const found = (kf.poses || []).find((p) => p.joint === joint);
+        return {
+          joint,
+          position: found?.position ? [...found.position] : [0, 0, 0],
+          rotationDeg: found?.rotationDeg ? [...found.rotationDeg] : [0, 0, 0],
+        };
+      }),
+    }));
+    state.studioSelectedPoseIdx = 0;
+  }
+  if (dom.studioMood) dom.studioMood.value = state.mood;
+  syncFpsControls(state.currentFps);
+  dom.viewCompose.classList.add("hidden");
+  dom.viewPreview.classList.add("hidden");
+  dom.viewStudio?.classList.remove("hidden");
+  ensureThreeScene();
+  mountCanvasIn(dom.studioViewport);
+  physicsOverlay?.setVisible(false);
+  applyCameraPreset(camera, controls, state.cameraPreset);
+  syncModeTabs();
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  triggerViewEnter(dom.viewStudio);
   closeMobileSidebar();
 }
 
@@ -1145,11 +1430,13 @@ function syncPreviewUI() {
   if (!anim) return;
 
   const moodLabel = MOOD_PROFILES[state.mood]?.label || "General";
+  const fpsUsed = state.physicsReport?.fps || state.currentFps;
   dom.animTitleInput.value = anim.name;
   dom.metaMood.textContent = moodLabel;
   dom.metaDuration.textContent = `${anim.duration.toFixed(2)}s`;
-  dom.metaFrames.textContent = `${anim.keyframes.length} frames`;
-  dom.metaSource.textContent = anim.source || "Cascauder Physics";
+  dom.metaFrames.textContent = `${anim.keyframes.length} frames · ${fpsUsed} FPS`;
+  const scoreSuffix = typeof state.lastPoseScore === "number" ? ` · Pose ${state.lastPoseScore}/100` : "";
+  dom.metaSource.textContent = `${anim.source || "AutoPhysics V4.5"}${scoreSuffix}`;
 
   dom.timeMax.textContent = anim.duration.toFixed(2);
   dom.scrubber.max = String(anim.duration);
@@ -1170,7 +1457,7 @@ function syncPreviewUI() {
     })
     .join("");
 
-  // Real physics report metrics (AnimAi-AutoPhysics-V4-Aero)
+  // Real physics report metrics (AnimAi-AutoPhysics-V4.5-AeroPro)
   const rep = state.physicsReport;
   const aero = rep?.aerodynamics;
   const zmpPct = rep?.momentum?.zmpStabilityPct;
@@ -1201,9 +1488,11 @@ function syncPreviewUI() {
 
   if (dom.statDrag) {
     const dragN = aero?.peakDragNewtons;
+    const liftN = aero?.peakLiftNewtons ?? 0;
+    const magN = aero?.peakMagnusNewtons ?? 0;
     dom.statDrag.textContent = typeof dragN === "number" ? `${dragN.toFixed(1)} N` : "—";
     dom.statDrag.title = aero
-      ? `Peak quadratic air drag (Cd ${Number(aero.dragCoefficient).toFixed(2)}, max pose area ${aero.maxProjectedAreaM2.toFixed(2)} m²)`
+      ? `AeroPro · Drag ${aero.peakDragNewtons.toFixed(1)} N · Lift ${liftN.toFixed(1)} N · Magnus ${magN.toFixed(1)} N · q ${(aero.peakDynamicPressurePa ?? 0).toFixed(1)} Pa · v_term ${(aero.terminalVelocityMs ?? 0).toFixed(1)} m/s`
       : "Peak aerodynamic drag force opposing motion";
   }
 
@@ -1227,6 +1516,14 @@ function syncPreviewUI() {
     : "Frames spent airborne";
 
   syncAutoPhysicsSliders(rep?.options);
+
+  // Subtle pulse on physics telemetry strip to confirm live re-solve
+  const strip = document.querySelector(".physics-strip");
+  if (strip) {
+    strip.classList.remove("metric-flash");
+    void strip.offsetWidth;
+    strip.classList.add("metric-flash");
+  }
 
   // Toggle Approval vs Export panel
   dom.approvalCard.classList.toggle("hidden", state.savedForCurrent);
@@ -1335,6 +1632,282 @@ function closeMobileSidebar() {
    9. Save Session & .fbx Export
    ========================================================================== */
 
+/* ==========================================================================
+   8b. Interactive Pose Studio Controller (Keyframe Blocking -> AutoPhysics)
+   ========================================================================== */
+
+function getSelectedStudioPose() {
+  if (!state.studioPoses.length) state.studioPoses.push(makeNeutralStudioPose(0, "Pose 1"));
+  state.studioSelectedPoseIdx = Math.max(0, Math.min(state.studioPoses.length - 1, state.studioSelectedPoseIdx));
+  return state.studioPoses[state.studioSelectedPoseIdx];
+}
+
+function getJointEntry(poseObj, jointName) {
+  let entry = poseObj.poses.find((p) => p.joint === jointName);
+  if (!entry) {
+    entry = { joint: jointName, position: [0, 0, 0], rotationDeg: [0, 0, 0] };
+    poseObj.poses.push(entry);
+  }
+  return entry;
+}
+
+function getStudioDuration() {
+  const maxT = state.studioPoses.reduce((m, p) => Math.max(m, Number(p.time) || 0), 0.25);
+  return Math.max(0.25, Math.min(10, Math.round(maxT * 100) / 100));
+}
+
+function renderStudioPoseList() {
+  if (!dom.studioPoseList) return;
+  dom.studioPoseCount.textContent = `${state.studioPoses.length} poses`;
+  dom.studioDurationMeta.textContent = `${getStudioDuration().toFixed(2)}s`;
+  dom.studioPoseList.innerHTML = state.studioPoses
+    .map((p, idx) => {
+      const active = idx === state.studioSelectedPoseIdx ? " active" : "";
+      const tag = p.airborne ? `<span class="pose-air-tag">Airborne</span>` : `<span>Grounded</span>`;
+      return `
+        <button type="button" class="pose-card${active}" data-studio-pose="${idx}" role="option" aria-selected="${idx === state.studioSelectedPoseIdx}">
+          <strong>${escapeHtml(p.name || `Pose ${idx + 1}`)}</strong>
+          <span class="tabular">${Number(p.time || 0).toFixed(2)}s · ${tag}</span>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function syncStudioInspector() {
+  const pose = getSelectedStudioPose();
+  const jointName = dom.studioJointSelect?.value || state.studioSelectedJoint || "LowerTorso";
+  state.studioSelectedJoint = jointName;
+  const entry = getJointEntry(pose, jointName);
+
+  dom.studioActivePoseLabel.textContent = pose.name || `Pose ${state.studioSelectedPoseIdx + 1}`;
+  dom.studioPoseTime.value = String(Number(pose.time || 0).toFixed(2));
+  dom.studioPoseAirborne.checked = Boolean(pose.airborne);
+  dom.studioPoseLFoot.checked = !pose.airborne && pose.contacts?.LeftFoot !== false;
+  dom.studioPoseRFoot.checked = !pose.airborne && pose.contacts?.RightFoot !== false;
+
+  const [rx, ry, rz] = entry.rotationDeg || [0, 0, 0];
+  dom.studioRx.value = String(Math.round(rx));
+  dom.studioRxVal.textContent = `${Math.round(rx)}°`;
+  dom.studioRy.value = String(Math.round(ry));
+  dom.studioRyVal.textContent = `${Math.round(ry)}°`;
+  dom.studioRz.value = String(Math.round(rz));
+  dom.studioRzVal.textContent = `${Math.round(rz)}°`;
+
+  const isRoot = jointName === "LowerTorso";
+  dom.studioPosControls.classList.toggle("hidden", !isRoot);
+  if (isRoot) {
+    const [px, py, pz] = entry.position || [0, 0, 0];
+    dom.studioPx.value = String(px);
+    dom.studioPxVal.textContent = Number(px).toFixed(2);
+    dom.studioPy.value = String(py);
+    dom.studioPyVal.textContent = Number(py).toFixed(2);
+    dom.studioPz.value = String(pz);
+    dom.studioPzVal.textContent = Number(pz).toFixed(2);
+  }
+}
+
+function applySelectedStudioPoseToRig() {
+  if (!rig) return;
+  const pose = getSelectedStudioPose();
+  const joints = {};
+  for (const j of R15_PART_NAMES) {
+    if (j === "HumanoidRootPart") {
+      joints[j] = { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+      continue;
+    }
+    const e = pose.poses.find((p) => p.joint === j);
+    joints[j] = {
+      position: e?.position ? [...e.position] : [0, 0, 0],
+      quaternion: e?.rotationDeg ? eulerDegToQuat(e.rotationDeg, "XYZ") : [0, 0, 0, 1],
+    };
+  }
+  rig.applySampledPose({ joints, wrappedTime: pose.time || 0 });
+}
+
+function mutateSelectedJoint(field, value) {
+  const pose = getSelectedStudioPose();
+  const entry = getJointEntry(pose, state.studioSelectedJoint);
+  const num = Number(value) || 0;
+  if (field === "rx") {
+    entry.rotationDeg[0] = num;
+    dom.studioRxVal.textContent = `${Math.round(num)}°`;
+  } else if (field === "ry") {
+    entry.rotationDeg[1] = num;
+    dom.studioRyVal.textContent = `${Math.round(num)}°`;
+  } else if (field === "rz") {
+    entry.rotationDeg[2] = num;
+    dom.studioRzVal.textContent = `${Math.round(num)}°`;
+  } else if (field === "px") {
+    entry.position[0] = num;
+    dom.studioPxVal.textContent = num.toFixed(2);
+  } else if (field === "py") {
+    entry.position[1] = num;
+    dom.studioPyVal.textContent = num.toFixed(2);
+  } else if (field === "pz") {
+    entry.position[2] = num;
+    dom.studioPzVal.textContent = num.toFixed(2);
+  }
+  applySelectedStudioPoseToRig();
+}
+
+function addStudioPose() {
+  const last = state.studioPoses[state.studioPoses.length - 1];
+  const nextTime = Math.min(10, Math.round(((last?.time || 0) + 0.4) * 100) / 100);
+  const clone = last
+    ? {
+        time: nextTime,
+        name: `Pose ${state.studioPoses.length + 1}`,
+        airborne: Boolean(last.airborne),
+        contacts: { ...(last.contacts || { LeftFoot: true, RightFoot: true }) },
+        poses: last.poses.map((p) => ({
+          joint: p.joint,
+          position: [...p.position],
+          rotationDeg: [...p.rotationDeg],
+        })),
+      }
+    : makeNeutralStudioPose(nextTime, `Pose ${state.studioPoses.length + 1}`);
+  state.studioPoses.push(clone);
+  state.studioSelectedPoseIdx = state.studioPoses.length - 1;
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+}
+
+function duplicateStudioPose() {
+  const src = getSelectedStudioPose();
+  const copy = {
+    time: Math.min(10, Math.round(((src.time || 0) + 0.25) * 100) / 100),
+    name: `${src.name || "Pose"} copy`.slice(0, 28),
+    airborne: Boolean(src.airborne),
+    contacts: { ...(src.contacts || { LeftFoot: true, RightFoot: true }) },
+    poses: src.poses.map((p) => ({
+      joint: p.joint,
+      position: [...p.position],
+      rotationDeg: [...p.rotationDeg],
+    })),
+  };
+  state.studioPoses.splice(state.studioSelectedPoseIdx + 1, 0, copy);
+  state.studioPoses.sort((a, b) => a.time - b.time);
+  state.studioSelectedPoseIdx = state.studioPoses.indexOf(copy);
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+}
+
+function deleteStudioPose() {
+  if (state.studioPoses.length <= 2) {
+    showNotice(dom.studioNotice, "Keep at least 2 key poses so the physics solver can build in-betweens.", "warn");
+    return;
+  }
+  state.studioPoses.splice(state.studioSelectedPoseIdx, 1);
+  state.studioSelectedPoseIdx = Math.max(0, state.studioSelectedPoseIdx - 1);
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+}
+
+function mirrorStudioPose() {
+  const pose = getSelectedStudioPose();
+  const pairs = [
+    ["LeftUpperArm", "RightUpperArm"],
+    ["LeftLowerArm", "RightLowerArm"],
+    ["LeftHand", "RightHand"],
+    ["LeftUpperLeg", "RightUpperLeg"],
+    ["LeftLowerLeg", "RightLowerLeg"],
+    ["LeftFoot", "RightFoot"],
+  ];
+  for (const [lName, rName] of pairs) {
+    const l = getJointEntry(pose, lName);
+    const r = getJointEntry(pose, rName);
+    const lRot = [...l.rotationDeg];
+    const rRot = [...r.rotationDeg];
+    l.rotationDeg = [rRot[0], -rRot[1], -rRot[2]];
+    r.rotationDeg = [lRot[0], -lRot[1], -lRot[2]];
+  }
+  for (const core of ["LowerTorso", "UpperTorso", "Head"]) {
+    const e = getJointEntry(pose, core);
+    e.rotationDeg = [e.rotationDeg[0], -e.rotationDeg[1], -e.rotationDeg[2]];
+    if (core === "LowerTorso") e.position[0] = -e.position[0];
+  }
+  const tmpFoot = pose.contacts.LeftFoot;
+  pose.contacts.LeftFoot = pose.contacts.RightFoot;
+  pose.contacts.RightFoot = tmpFoot;
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  showToast("Mirrored pose left ↔ right");
+}
+
+function resetStudioJoint() {
+  const pose = getSelectedStudioPose();
+  const entry = getJointEntry(pose, state.studioSelectedJoint);
+  entry.rotationDeg = [0, 0, 0];
+  if (state.studioSelectedJoint === "LowerTorso") entry.position = [0, 0, 0];
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+}
+
+function resetStudioPose() {
+  const pose = getSelectedStudioPose();
+  pose.airborne = false;
+  pose.contacts = { LeftFoot: true, RightFoot: true };
+  pose.poses = R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => ({
+    joint,
+    position: [0, 0, 0],
+    rotationDeg: [0, 0, 0],
+  }));
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  showToast("Reset pose to neutral");
+}
+
+function validateStudioPoses() {
+  const moodKey = dom.studioMood?.value || state.mood;
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const duration = getStudioDuration();
+  const sorted = [...state.studioPoses].sort((a, b) => a.time - b.time);
+  const report = executeValidateR15Poses({ blockingPoses: sorted }, duration, {
+    ...DEFAULT_PHYSICS_OPTIONS,
+    ...profile.physics,
+  });
+  dom.studioScoreMeta.textContent = `Score: ${report.score}/100`;
+  if (!report.issues?.length) {
+    showNotice(dom.studioNotice, `All ${sorted.length} poses look clean (${report.score}/100). Ready to solve physics in-betweens!`, "ok");
+  } else {
+    showNotice(dom.studioNotice, `Score ${report.score}/100 · ${report.issues.slice(0, 3).join(" | ")}`, "warn");
+  }
+}
+
+function solveStudioInBetweens() {
+  const moodKey = dom.studioMood?.value || state.mood;
+  state.mood = moodKey;
+  const fps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+  syncFpsControls(fps);
+  const sorted = [...state.studioPoses].sort((a, b) => a.time - b.time);
+  const duration = getStudioDuration();
+  const sanitized = sanitizeBlockingPoses(sorted, duration);
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const repaired = repairBlockingPoses(sanitized, { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics });
+  state.lastPoseScore = repaired.score;
+  state.physicsOverrides = null;
+  const title = dom.studioAnimName?.value?.trim() || "Custom Studio Motion";
+  runPhysicsSolve({
+    name: title,
+    duration,
+    loop: false,
+    mood: moodKey,
+    blockingPoses: repaired.poses,
+    source: `Pose Studio + AutoPhysics V4.5 (${fps} FPS)`,
+    fps,
+  });
+  renderMoodPhysicsInfo(moodKey);
+  openPreviewView();
+  const fixCount = Number(repaired.fixes) || 0;
+  const fixNote = fixCount > 0 ? ` Auto-adjusted ${fixCount} limit(s).` : "";
+  showNotice(dom.previewNotice, `Solved ${state.solvedAnimation.keyframes.length} AeroPro physics frames at ${fps} FPS.${fixNote}`, "ok");
+}
+
 function saveCurrentSession() {
   if (!state.solvedAnimation) return;
   const id = state.activeSessionId || `session-${Date.now()}`;
@@ -1365,11 +1938,12 @@ function saveCurrentSession() {
 function exportCurrentFbx() {
   const anim = state.solvedAnimation;
   if (!anim) return;
-  const fbxText = generateFbxAscii(anim, { name: anim.name, fps: 30 });
+  const fps = state.physicsReport?.fps || state.currentFps || 60;
+  const fbxText = generateFbxAscii(anim, { name: anim.name, fps });
   const safeFile =
     anim.name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "AnimAi_Animation";
   downloadBlob(`${safeFile}.fbx`, fbxText, "application/octet-stream");
-  showToast(`Downloaded ${safeFile}.fbx`);
+  showToast(`Downloaded ${safeFile}.fbx (${fps} FPS)`);
 }
 
 function exportCurrentJson() {
@@ -1438,7 +2012,16 @@ function bindEvents() {
     setScreen("welcome");
   });
 
-  // Sidebar actions
+  // Sidebar mode switch & actions
+  dom.btnModeCompose?.addEventListener("click", () => {
+    stopSpeech();
+    openComposeView();
+  });
+  dom.btnModeStudio?.addEventListener("click", () => {
+    stopSpeech();
+    openStudioView();
+  });
+
   dom.btnNewSession.addEventListener("click", () => {
     stopSpeech();
     openComposeView();
@@ -1517,6 +2100,20 @@ function bindEvents() {
     }
   });
 
+  // FPS selectors (Compose & Pose Studio — supports 30, 60, 120, 240, or custom 12-240)
+  dom.composeFps?.addEventListener("change", () => {
+    state.currentFps = resolveFps(dom.composeFps, dom.composeFpsCustom);
+  });
+  dom.composeFpsCustom?.addEventListener("input", () => {
+    state.currentFps = resolveFps(dom.composeFps, dom.composeFpsCustom);
+  });
+  dom.studioFps?.addEventListener("change", () => {
+    state.currentFps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+  });
+  dom.studioFpsCustom?.addEventListener("input", () => {
+    state.currentFps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+  });
+
   // Generate
   dom.btnGenerate.addEventListener("click", () => {
     stopSpeech();
@@ -1560,6 +2157,14 @@ function bindEvents() {
     });
   });
 
+  dom.btnEditInStudio?.addEventListener("click", () => {
+    const srcPoses = state.blockingPoses?.length >= 2 ? state.blockingPoses : null;
+    if (dom.studioAnimName && state.solvedAnimation?.name) {
+      dom.studioAnimName.value = state.solvedAnimation.name;
+    }
+    openStudioView(srcPoses);
+  });
+
   dom.btnBackCompose.addEventListener("click", openComposeView);
 
   // Transport controls
@@ -1585,10 +2190,11 @@ function bindEvents() {
     syncPreviewUI();
   });
 
-  // AutoPhysics V4 real-time tuning drawer
+  // AutoPhysics V4.5 real-time tuning drawer
   dom.btnPhysicsDrawer.addEventListener("click", () => {
     const isHidden = dom.autophysicsDrawer.classList.toggle("hidden");
     dom.btnPhysicsDrawer.setAttribute("aria-expanded", String(!isHidden));
+    if (!isHidden) triggerViewEnter(dom.autophysicsDrawer);
   });
 
   const updateApLabels = () => {
@@ -1600,10 +2206,12 @@ function bindEvents() {
     dom.apFootlockVal.textContent = `${dom.apFootlock.value}%`;
     dom.apCushionVal.textContent = `${dom.apCushion.value}%`;
     dom.apSpringVal.textContent = dom.apSpring.value;
+    if (dom.apLiftVal) dom.apLiftVal.textContent = Number(dom.apLift.value).toFixed(2);
+    if (dom.apWindVal) dom.apWindVal.textContent = `${dom.apWind.value} st/s`;
   };
-  [dom.apMass, dom.apGravity, dom.apDrag, dom.apAerial, dom.apBalance, dom.apFootlock, dom.apCushion, dom.apSpring].forEach((el) => {
-    el.addEventListener("input", updateApLabels);
-  });
+  [dom.apMass, dom.apGravity, dom.apDrag, dom.apAerial, dom.apBalance, dom.apFootlock, dom.apCushion, dom.apSpring, dom.apLift, dom.apWind]
+    .filter(Boolean)
+    .forEach((el) => el.addEventListener("input", updateApLabels));
 
   dom.btnApReset.addEventListener("click", () => {
     state.physicsOverrides = null;
@@ -1623,13 +2231,76 @@ function bindEvents() {
       loop: state.loop,
       mood: state.mood,
       blockingPoses: state.blockingPoses,
-      source: state.solvedAnimation.source || "AutoPhysics V4 Aero",
+      source: state.solvedAnimation.source || "AutoPhysics V4.5 AeroPro",
       customPhysics: overrides,
+      fps: state.currentFps,
     });
     renderMoodPhysicsInfo(state.mood);
     syncPreviewUI();
-    showToast("Re-solved AutoPhysics V4 (Aero)");
+    showToast(`Re-solved AeroPro physics (${state.currentFps} FPS)`);
   });
+
+  // Pose Studio Mode bindings
+  dom.studioPoseList?.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-studio-pose]");
+    if (!card) return;
+    state.studioSelectedPoseIdx = Number(card.dataset.studioPose) || 0;
+    renderStudioPoseList();
+    syncStudioInspector();
+    applySelectedStudioPoseToRig();
+  });
+  dom.btnStudioAddPose?.addEventListener("click", addStudioPose);
+  dom.btnStudioDupPose?.addEventListener("click", duplicateStudioPose);
+  dom.btnStudioDelPose?.addEventListener("click", deleteStudioPose);
+  dom.btnStudioMirror?.addEventListener("click", mirrorStudioPose);
+  dom.btnStudioResetJoint?.addEventListener("click", resetStudioJoint);
+  dom.btnStudioResetPose?.addEventListener("click", resetStudioPose);
+  dom.btnStudioValidate?.addEventListener("click", validateStudioPoses);
+  dom.btnStudioSolve?.addEventListener("click", solveStudioInBetweens);
+
+  dom.studioPoseTime?.addEventListener("input", () => {
+    const pose = getSelectedStudioPose();
+    pose.time = Math.max(0, Math.min(10, Number(dom.studioPoseTime.value) || 0));
+    renderStudioPoseList();
+  });
+  dom.studioPoseAirborne?.addEventListener("change", () => {
+    const pose = getSelectedStudioPose();
+    pose.airborne = Boolean(dom.studioPoseAirborne.checked);
+    if (pose.airborne) {
+      pose.contacts = { LeftFoot: false, RightFoot: false };
+      dom.studioPoseLFoot.checked = false;
+      dom.studioPoseRFoot.checked = false;
+    }
+    renderStudioPoseList();
+  });
+  dom.studioPoseLFoot?.addEventListener("change", () => {
+    const pose = getSelectedStudioPose();
+    pose.contacts.LeftFoot = Boolean(dom.studioPoseLFoot.checked);
+    if (pose.contacts.LeftFoot) {
+      pose.airborne = false;
+      dom.studioPoseAirborne.checked = false;
+    }
+    renderStudioPoseList();
+  });
+  dom.studioPoseRFoot?.addEventListener("change", () => {
+    const pose = getSelectedStudioPose();
+    pose.contacts.RightFoot = Boolean(dom.studioPoseRFoot.checked);
+    if (pose.contacts.RightFoot) {
+      pose.airborne = false;
+      dom.studioPoseAirborne.checked = false;
+    }
+    renderStudioPoseList();
+  });
+  dom.studioJointSelect?.addEventListener("change", () => {
+    state.studioSelectedJoint = dom.studioJointSelect.value;
+    syncStudioInspector();
+  });
+  dom.studioRx?.addEventListener("input", () => mutateSelectedJoint("rx", dom.studioRx.value));
+  dom.studioRy?.addEventListener("input", () => mutateSelectedJoint("ry", dom.studioRy.value));
+  dom.studioRz?.addEventListener("input", () => mutateSelectedJoint("rz", dom.studioRz.value));
+  dom.studioPx?.addEventListener("input", () => mutateSelectedJoint("px", dom.studioPx.value));
+  dom.studioPy?.addEventListener("input", () => mutateSelectedJoint("py", dom.studioPy.value));
+  dom.studioPz?.addEventListener("input", () => mutateSelectedJoint("pz", dom.studioPz.value));
 
   dom.speedSelect.addEventListener("change", () => {
     state.speed = Number(dom.speedSelect.value) || 1.0;
@@ -1675,16 +2346,30 @@ function bindEvents() {
   dom.btnExportFbx.addEventListener("click", exportCurrentFbx);
   dom.btnExportJson.addEventListener("click", exportCurrentJson);
 
-  // Spacebar play/pause when in preview
+  // Keyboard shortcuts in preview (Space play/pause, Left/Right frame step, 1-5 camera presets)
   window.addEventListener("keydown", (e) => {
-    if (
-      e.key === " " &&
-      state.screen === "studio" &&
-      state.studioView === "preview" &&
-      !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement?.tagName || "")
-    ) {
-      e.preventDefault();
-      dom.btnPlayPause.click();
+    if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement?.tagName || "")) return;
+    if (state.screen === "studio" && state.studioView === "preview") {
+      if (e.key === " ") {
+        e.preventDefault();
+        dom.btnPlayPause.click();
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const anim = getActiveAnimation();
+        if (!anim) return;
+        e.preventDefault();
+        state.playing = false;
+        const step = 1 / Math.max(12, state.physicsReport?.fps || state.currentFps || 60);
+        state.currentTime = Math.max(0, Math.min(anim.duration, state.currentTime + (e.key === "ArrowRight" ? step : -step)));
+        updateTransportUI();
+      } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
+        const presets = ["three_quarter", "front", "side", "back", "top"];
+        const chosen = presets[Number(e.key) - 1];
+        if (chosen && camera && controls) {
+          state.cameraPreset = chosen;
+          dom.camBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === chosen));
+          applyCameraPreset(camera, controls, chosen);
+        }
+      }
     }
   });
 }
@@ -1696,7 +2381,7 @@ function bindEvents() {
 function animate(now) {
   requestAnimationFrame(animate);
 
-  if (state.screen !== "studio" || state.studioView !== "preview" || !renderer) {
+  if (state.screen !== "studio" || (state.studioView !== "preview" && state.studioView !== "studio") || !renderer) {
     state.lastFrameMs = now;
     return;
   }
@@ -1704,29 +2389,33 @@ function animate(now) {
   const dt = Math.min(0.1, (now - state.lastFrameMs) / 1000);
   state.lastFrameMs = now;
 
-  const anim = getActiveAnimation();
-  if (anim) {
-    if (state.playing && anim.duration > 0) {
-      state.currentTime += dt * state.speed;
-      if (state.currentTime >= anim.duration) {
-        if (state.loop) {
-          state.currentTime = wrapTimestamp(state.currentTime, anim.duration, true);
-        } else {
-          state.currentTime = anim.duration;
-          state.playing = false;
+  if (state.studioView === "preview") {
+    const anim = getActiveAnimation();
+    if (anim) {
+      if (state.playing && anim.duration > 0) {
+        state.currentTime += dt * state.speed;
+        if (state.currentTime >= anim.duration) {
+          if (state.loop) {
+            state.currentTime = wrapTimestamp(state.currentTime, anim.duration, true);
+          } else {
+            state.currentTime = anim.duration;
+            state.playing = false;
+          }
         }
+        updateTransportUI();
       }
-      updateTransportUI();
-    }
 
-    const sampled = samplePoseFast(anim, state.currentTime);
-    rig.applySampledPose(sampled);
+      const sampled = samplePoseFast(anim, state.currentTime);
+      rig.applySampledPose(sampled);
 
-    if (state.showGuides && state.physicsReport && state.viewMode === "physics") {
-      physicsOverlay.update(state.physicsReport, sampled.wrappedTime, rig);
-    } else {
-      physicsOverlay.setVisible(false);
+      if (state.showGuides && state.physicsReport && state.viewMode === "physics") {
+        physicsOverlay.update(state.physicsReport, sampled.wrappedTime, rig);
+      } else {
+        physicsOverlay.setVisible(false);
+      }
     }
+  } else if (state.studioView === "studio") {
+    physicsOverlay?.setVisible(false);
   }
 
   controls.update();
