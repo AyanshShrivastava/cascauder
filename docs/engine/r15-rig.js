@@ -299,6 +299,8 @@ const OVERLAY_COLORS = {
   zmpOutside: 0xf59e0b,
   zmpAirborne: 0xef4444,
   velocity: 0x22d3ee,
+  grf: 0x10b981,
+  drag: 0xa855f7,
 };
 
 function pointInPolygon(point, polygon) {
@@ -458,7 +460,14 @@ export function createPhysicsOverlay() {
     depthTest: false,
     depthWrite: false,
   });
-  const supportFill = new THREE.Mesh(new THREE.BufferGeometry(), supportFillMat);
+  const supportFillPositions = new Float32Array(62 * 3 * 3);
+  const supportFillGeo = new THREE.BufferGeometry();
+  supportFillGeo.setAttribute(
+    "position",
+    new THREE.BufferAttribute(supportFillPositions, 3)
+  );
+  supportFillGeo.setDrawRange(0, 0);
+  const supportFill = new THREE.Mesh(supportFillGeo, supportFillMat);
   supportFill.frustumCulled = false;
   supportFill.renderOrder = 4;
   group.add(supportFill);
@@ -547,6 +556,48 @@ export function createPhysicsOverlay() {
   });
   group.add(velocityArrow);
 
+  // Ground Reaction Force (GRF) arrow originating at the ZMP/CoP pushing upward through the body
+  const grfArrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(),
+    1.2,
+    OVERLAY_COLORS.grf,
+    0.32,
+    0.18
+  );
+  grfArrow.visible = false;
+  grfArrow.traverse((obj) => {
+    if (obj.material) {
+      obj.material.depthTest = false;
+      obj.material.depthWrite = false;
+      obj.material.transparent = true;
+      obj.material.opacity = 0.92;
+      obj.renderOrder = 8;
+    }
+  });
+  group.add(grfArrow);
+
+  // Aerodynamic drag vector arrow (violet) opposing relative airflow during jumps & fast moves
+  const dragArrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(),
+    0.8,
+    OVERLAY_COLORS.drag,
+    0.24,
+    0.15
+  );
+  dragArrow.visible = false;
+  dragArrow.traverse((obj) => {
+    if (obj.material) {
+      obj.material.depthTest = false;
+      obj.material.depthWrite = false;
+      obj.material.transparent = true;
+      obj.material.opacity = 0.9;
+      obj.renderOrder = 8;
+    }
+  });
+  group.add(dragArrow);
+
   const tmpVec = new THREE.Vector3();
   const tmpPlumb = new THREE.Vector3();
   const groundY = 0.02;
@@ -577,23 +628,17 @@ export function createPhysicsOverlay() {
     attr.needsUpdate = true;
     supportLine.geometry.setDrawRange(0, n);
 
-    // Triangle fans from first vertex (polygon is convex hull from solver)
-    const verts = [];
+    // Reuse pre-allocated triangle fan buffer (zero per-frame GPU allocation)
+    const fillAttr = supportFillGeo.attributes.position;
+    let vIdx = 0;
+    const py = y + 0.01;
     for (let i = 1; i < n - 1; i++) {
-      verts.push(
-        valid[0][0], y + 0.01, valid[0][1],
-        valid[i][0], y + 0.01, valid[i][1],
-        valid[i + 1][0], y + 0.01, valid[i + 1][1]
-      );
+      fillAttr.setXYZ(vIdx++, valid[0][0], py, valid[0][1]);
+      fillAttr.setXYZ(vIdx++, valid[i][0], py, valid[i][1]);
+      fillAttr.setXYZ(vIdx++, valid[i + 1][0], py, valid[i + 1][1]);
     }
-    const fillGeo = new THREE.BufferGeometry();
-    fillGeo.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(verts, 3)
-    );
-    fillGeo.computeVertexNormals();
-    supportFill.geometry.dispose();
-    supportFill.geometry = fillGeo;
+    fillAttr.needsUpdate = true;
+    supportFillGeo.setDrawRange(0, vIdx);
     supportFill.visible = true;
   }
 
@@ -717,6 +762,34 @@ export function createPhysicsOverlay() {
       velocityArrow.visible = false;
     }
 
+    // Ground Reaction Force (GRF) vector arrow pushing from ZMP upward along true force direction
+    const grf = Array.isArray(best.grf) ? best.grf : null;
+    const grfBw = Number(best.grfBw || 0);
+    if (grounded && grf && grfBw > 0.08) {
+      grfArrow.visible = true;
+      grfArrow.position.set(zmp[0], floorY + 0.04, zmp[1]);
+      tmpVec.set(grf[0], Math.max(0.1, grf[1]), grf[2]).normalize();
+      grfArrow.setDirection(tmpVec);
+      grfArrow.setLength(Math.max(0.6, Math.min(3.6, grfBw * 1.35)), 0.3, 0.17);
+      const grfHex = grfBw > 1.85 ? OVERLAY_COLORS.zmpOutside : OVERLAY_COLORS.grf;
+      grfArrow.setColor(grfHex);
+    } else {
+      grfArrow.visible = false;
+    }
+
+    // Aerodynamic drag force arrow (violet) opposing airflow
+    const dragForce = Array.isArray(best.dragForce) ? best.dragForce : null;
+    const dragN = Number(best.dragN || 0);
+    if (dragForce && dragN > 0.35) {
+      dragArrow.visible = true;
+      dragArrow.position.set(com[0], com[1], com[2]);
+      tmpVec.set(dragForce[0], dragForce[1], dragForce[2]).normalize();
+      dragArrow.setDirection(tmpVec);
+      dragArrow.setLength(Math.max(0.45, Math.min(2.8, Math.sqrt(dragN) * 0.22)), 0.24, 0.15);
+    } else {
+      dragArrow.visible = false;
+    }
+
     // Contact rings at joint world positions projected on floor
     const contacts = best.contacts || {};
     if (rig && rig.root) {
@@ -729,15 +802,15 @@ export function createPhysicsOverlay() {
           continue;
         }
         joint.getWorldPosition(tmpVec);
-        const active = Boolean(contacts[jointName]) || (best.grounded && jointName.endsWith("Foot"));
-        if (!contacts[jointName] && !active) {
+        const active = Boolean(contacts[jointName]);
+        if (!active) {
           ring.visible = false;
           continue;
         }
         ring.visible = true;
         ring.position.set(tmpVec.x, floorY + 0.02, tmpVec.z);
-        ring.material.color.setHex(active ? OVERLAY_COLORS.contactOn : OVERLAY_COLORS.contactOff);
-        ring.material.opacity = active ? 0.85 : 0.35;
+        ring.material.color.setHex(OVERLAY_COLORS.contactOn);
+        ring.material.opacity = 0.85;
       }
     } else {
       for (const ring of Object.values(contactRings)) ring.visible = false;

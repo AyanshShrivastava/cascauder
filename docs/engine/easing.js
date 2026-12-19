@@ -291,12 +291,19 @@ export function normalizeAnimation(params) {
         keyframes: sortedKeyframes,
     };
 }
-function sampleSinglePass(animation, wrappedTime) {
-    const tracks = new Map();
-    for (const kf of animation.keyframes) {
-        for (const pose of kf.poses) {
-            if (pose.weight <= 0)
-                continue;
+const TRACK_CACHE = new WeakMap();
+
+function getCompiledTracks(animation) {
+    let tracks = TRACK_CACHE.get(animation);
+    if (tracks) return tracks;
+    tracks = new Map();
+    const kfs = animation.keyframes || [];
+    for (let i = 0; i < kfs.length; i++) {
+        const kf = kfs[i];
+        const poses = kf.poses || [];
+        for (let j = 0; j < poses.length; j++) {
+            const pose = poses[j];
+            if (pose.weight <= 0) continue;
             let track = tracks.get(pose.joint);
             if (!track) {
                 track = [];
@@ -305,11 +312,17 @@ function sampleSinglePass(animation, wrappedTime) {
             track.push({ time: kf.time, name: kf.name, pose });
         }
     }
+    TRACK_CACHE.set(animation, tracks);
+    return tracks;
+}
+
+function sampleSinglePass(animation, wrappedTime) {
+    const tracks = getCompiledTracks(animation);
     const out = {};
     for (const [joint, track] of tracks.entries()) {
-        if (track.length === 0)
-            continue;
-        if (track.length === 1 || wrappedTime <= track[0].time) {
+        const n = track.length;
+        if (n === 0) continue;
+        if (n === 1 || wrappedTime <= track[0].time) {
             const first = track[0];
             out[joint] = {
                 joint,
@@ -320,7 +333,7 @@ function sampleSinglePass(animation, wrappedTime) {
             };
             continue;
         }
-        const last = track[track.length - 1];
+        const last = track[n - 1];
         if (wrappedTime >= last.time) {
             out[joint] = {
                 joint,
@@ -331,51 +344,52 @@ function sampleSinglePass(animation, wrappedTime) {
             };
             continue;
         }
-        let prevIdx = 0;
-        for (let i = 0; i < track.length - 1; i++) {
-            if (track[i].time <= wrappedTime && track[i + 1].time >= wrappedTime) {
-                prevIdx = i;
-                break;
-            }
+        // Binary search O(log n)
+        let lo = 0;
+        let hi = n - 2;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (track[mid + 1].time < wrappedTime) lo = mid + 1;
+            else if (track[mid].time > wrappedTime) hi = mid - 1;
+            else { lo = mid; break; }
         }
-        const prev = track[prevIdx];
-        const next = track[prevIdx + 1];
+        const prev = track[lo];
+        const next = track[lo + 1];
         const span = Math.max(1e-6, next.time - prev.time);
         const rawAlpha = Math.max(0, Math.min(1, (wrappedTime - prev.time) / span));
-        const easedAlpha = evalRobloxEasing(rawAlpha, prev.pose.easingStyle, prev.pose.easingDirection);
+        const easedAlpha = prev.pose.easingStyle === "Linear"
+            ? rawAlpha
+            : evalRobloxEasing(rawAlpha, prev.pose.easingStyle, prev.pose.easingDirection);
         const pos = [
             round3(prev.pose.position[0] + (next.pose.position[0] - prev.pose.position[0]) * easedAlpha),
             round3(prev.pose.position[1] + (next.pose.position[1] - prev.pose.position[1]) * easedAlpha),
             round3(prev.pose.position[2] + (next.pose.position[2] - prev.pose.position[2]) * easedAlpha),
         ];
         const quat = slerpQuat(prev.pose.quaternion, next.pose.quaternion, easedAlpha);
-        const deg = quatToEulerDeg(quat);
         out[joint] = {
             joint,
             position: pos,
-            rotationDeg: deg,
+            rotationDeg: null, // Computed lazily when requested
             quaternion: quat,
-            activeSegment: {
-                prevKeyframeTime: prev.time,
-                prevKeyframeName: prev.name,
-                nextKeyframeTime: next.time,
-                nextKeyframeName: next.name,
-                rawAlpha: round4(rawAlpha),
-                easedAlpha: round4(easedAlpha),
-                easingStyle: prev.pose.easingStyle,
-                easingDirection: prev.pose.easingDirection,
-                startRotationDeg: [...prev.pose.rotationDeg],
-                endRotationDeg: [...next.pose.rotationDeg],
-                ...(prev.pose.easingStyle === "Cubic"
-                    ? {
-                        quirkNote: "Legacy PoseEasingStyle.Cubic swaps In/Out direction relative to CubicV2 in Roblox.",
-                    }
-                    : {}),
-            },
+            activeSegment: null,
         };
     }
     return out;
 }
+
+/**
+ * High-speed sampling path for the real-time 60fps Three.js loop.
+ * Uses WeakMap track cache + binary search and skips unnecessary Euler & finite-difference work.
+ */
+export function samplePoseFast(animation, timestamp) {
+    const wrappedTime = wrapTimestamp(timestamp, animation.duration, animation.loop);
+    return {
+        timestamp: Math.round(timestamp * 10000) / 10000,
+        wrappedTime,
+        joints: sampleSinglePass(animation, wrappedTime),
+    };
+}
+
 export function wrapTimestamp(timestamp, duration, loop) {
     if (duration <= 0)
         return 0;
@@ -385,6 +399,7 @@ export function wrapTimestamp(timestamp, duration, loop) {
     }
     return Math.max(0, Math.min(duration, Math.round(timestamp * 10000) / 10000));
 }
+
 export function sampleAnimationAtTime(animation, timestamp) {
     const wrappedTime = wrapTimestamp(timestamp, animation.duration, animation.loop);
     const center = sampleSinglePass(animation, wrappedTime);
@@ -401,6 +416,7 @@ export function sampleAnimationAtTime(animation, timestamp) {
         const angVel = Math.round((quatAngleDeg(qA, qB) / elapsed) * 10) / 10;
         joints[jointName] = {
             ...pose,
+            rotationDeg: pose.rotationDeg ?? quatToEulerDeg(pose.quaternion),
             angularVelocityDegPerSec: angVel,
         };
     }

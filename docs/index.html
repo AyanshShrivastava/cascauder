@@ -214,14 +214,30 @@
             </div>
           </label>
 
-          <label class="field">
-            <span class="field-label">Model (free tier)</span>
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="setup-model-select">Model (free tier)</label>
+              <button id="btn-refresh-models" class="field-action-btn" type="button" title="Fetch all live generateContent models available to your API key">
+                Refresh live list
+              </button>
+            </div>
             <select id="setup-model-select" class="select">
-              <option value="gemini-helium" selected>Gemini Helium (Recommended · Free tier)</option>
-              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free tier)</option>
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest · Free tier)</option>
+              <optgroup label="Gemini (Free tier)">
+                <option value="gemini-helium" selected>Gemini Helium (Recommended)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
+              </optgroup>
+              <optgroup label="Gemma Open Models (Free tier)">
+                <option value="gemma-4-31b-it">Gemma 4 31B</option>
+                <option value="gemma-4-26b-a4b-it">Gemma 4 26B A4B (MoE)</option>
+                <option value="gemma-3-27b-it">Gemma 3 27B</option>
+                <option value="gemma-3-12b-it">Gemma 3 12B</option>
+              </optgroup>
             </select>
-          </label>
+          </div>
 
           <p class="privacy-copy">
             Only active free-tier Gemini models are listed. Your key is saved strictly inside this browser's local storage so AnimAi remembers you on future visits, and is sent directly from your browser to Google's Gemini API.
@@ -274,8 +290,16 @@
           </section>
 
           <section class="sidebar-section">
-            <div class="sidebar-label">Starter motions</div>
-            <ul id="starter-list" class="nav-list" role="list"></ul>
+            <div class="sidebar-label">Active mood physics</div>
+            <div id="sidebar-physics-card" class="sidebar-physics-card tabular">
+              <div class="sp-row"><span>Profile</span><strong id="sp-mood">General</strong></div>
+              <div class="sp-row"><span>Weight</span><strong id="sp-mass">72 kg</strong></div>
+              <div class="sp-row"><span>Gravity</span><strong id="sp-gravity">35 st/s²</strong></div>
+              <div class="sp-row"><span>Aero drag</span><strong id="sp-drag">Cd 0.95</strong></div>
+              <div class="sp-row"><span>Aerial torque</span><strong id="sp-aerial">60%</strong></div>
+              <div class="sp-row"><span>Balance</span><strong id="sp-balance">78%</strong></div>
+              <div class="sp-row"><span>Foot lock</span><strong id="sp-footlock">96%</strong></div>
+            </div>
           </section>
         </div>
 
@@ -376,28 +400,17 @@
             </div>
           </div>
 
-          <div id="compose-status" class="inline-notice hidden" role="status" aria-live="polite"></div>
-
-          <div class="example-row" aria-label="Example prompts">
-            <span class="example-label">Try</span>
-            <button class="example-chip" type="button" data-example="Fast crouching wind-up into a sweeping diagonal sword slash and follow-through" data-example-mood="fighting">
-              Diagonal sword slash
-            </button>
-            <button class="example-chip" type="button" data-example="Vaulting athletic leap forward with tucked knees in mid-air and grounded landing" data-example-mood="energetic">
-              Athletic vault jump
-            </button>
-            <button class="example-chip" type="button" data-example="Calm, relaxed greeting wave with gentle torso sway and soft settling" data-example-mood="soft">
-              Gentle greeting wave
-            </button>
-            <button class="example-chip" type="button" data-example="Low stealthy crouch stride creeping forward with steady head focus" data-example-mood="stealth">
-              Stealth crouch walk
-            </button>
+          <div id="mood-physics-caption" class="mood-physics-caption tabular" aria-live="polite">
+            <span class="mpc-dot" aria-hidden="true"></span>
+            <span id="mood-physics-text">General physics · 72 kg · 35 st/s² · Cd 0.95 aero · Earth-like human baseline</span>
           </div>
 
+          <div id="compose-status" class="inline-notice hidden" role="status" aria-live="polite"></div>
+
           <div class="pipeline-caption">
-            <span>Gemini drafts key R15 poses</span>
+            <span>Gemini drafts key &amp; mid-air poses</span>
             <span aria-hidden="true">→</span>
-            <span>Cascauder solves CoM, gravity, momentum &amp; foot IK</span>
+            <span>AutoPhysics V4 solves weight, aero drag, 3-axis L=I·ω &amp; foot IK</span>
             <span aria-hidden="true">→</span>
             <span>Preview in Three.js &amp; export .fbx</span>
           </div>
@@ -491,6 +504,9 @@
                   <button id="btn-mode-toggle" class="btn btn-ghost btn-sm" type="button" title="Compare raw base poses against physics-solved output">
                     Showing: <strong id="view-mode-label">Physics-solved</strong>
                   </button>
+                  <button id="btn-physics-drawer" class="btn btn-secondary btn-sm" type="button" aria-expanded="false" aria-controls="autophysics-drawer">
+                    AutoPhysics
+                  </button>
                   <select id="speed-select" class="select select-compact tabular" aria-label="Playback speed">
                     <option value="0.25">0.25x</option>
                     <option value="0.5">0.5x</option>
@@ -516,14 +532,26 @@
               </div>
             </div>
 
-            <!-- Real Cascauder Physics Telemetry Row -->
+            <!-- Real AutoPhysics V4 + Aerial Aerodynamics Telemetry Row -->
             <div class="physics-strip tabular">
               <div class="phys-metric">
                 <span>ZMP stability</span>
                 <strong id="stat-zmp">—</strong>
               </div>
               <div class="phys-metric">
-                <span>Peak CoM speed</span>
+                <span>Weight</span>
+                <strong id="stat-mass">—</strong>
+              </div>
+              <div class="phys-metric">
+                <span>Peak impact</span>
+                <strong id="stat-impact">—</strong>
+              </div>
+              <div class="phys-metric">
+                <span>Aero drag</span>
+                <strong id="stat-drag">—</strong>
+              </div>
+              <div class="phys-metric">
+                <span>Peak speed</span>
                 <strong id="stat-speed">—</strong>
               </div>
               <div class="phys-metric">
@@ -531,12 +559,80 @@
                 <strong id="stat-slide">—</strong>
               </div>
               <div class="phys-metric">
-                <span>Airborne frames</span>
+                <span>Airborne</span>
                 <strong id="stat-air">—</strong>
               </div>
-              <div class="phys-metric">
-                <span>Gravity</span>
-                <strong id="stat-gravity">—</strong>
+            </div>
+
+            <!-- Collapsible Real-Time AutoPhysics V4 Tuning Drawer -->
+            <div id="autophysics-drawer" class="autophysics-drawer hidden">
+              <div class="ap-grid">
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Character weight</span>
+                    <strong id="ap-mass-val" class="tabular">72 kg</strong>
+                  </span>
+                  <input id="ap-mass" type="range" min="35" max="140" step="1" value="72" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Gravity</span>
+                    <strong id="ap-gravity-val" class="tabular">35 st/s²</strong>
+                  </span>
+                  <input id="ap-gravity" type="range" min="10" max="60" step="1" value="35" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Aero drag (Cd)</span>
+                    <strong id="ap-drag-val" class="tabular">0.95</strong>
+                  </span>
+                  <input id="ap-drag" type="range" min="0" max="1.8" step="0.05" value="0.95" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Mid-air torque</span>
+                    <strong id="ap-aerial-val" class="tabular">60%</strong>
+                  </span>
+                  <input id="ap-aerial" type="range" min="0" max="100" step="5" value="60" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Balance &amp; torque</span>
+                    <strong id="ap-balance-val" class="tabular">78%</strong>
+                  </span>
+                  <input id="ap-balance" type="range" min="0" max="100" step="5" value="78" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Foot lock</span>
+                    <strong id="ap-footlock-val" class="tabular">96%</strong>
+                  </span>
+                  <input id="ap-footlock" type="range" min="0" max="100" step="2" value="96" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Landing cushion</span>
+                    <strong id="ap-cushion-val" class="tabular">78%</strong>
+                  </span>
+                  <input id="ap-cushion" type="range" min="0" max="120" step="5" value="78" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Spring dynamics</span>
+                    <strong id="ap-spring-val" class="tabular">190</strong>
+                  </span>
+                  <input id="ap-spring" type="range" min="80" max="320" step="10" value="190" />
+                </label>
+              </div>
+              <div class="ap-footer">
+                <label class="ap-check">
+                  <input id="ap-momentum" type="checkbox" checked />
+                  <span>Conserve 3-axis angular momentum (L = I·ω) &amp; aero drag</span>
+                </label>
+                <div class="ap-actions">
+                  <button id="btn-ap-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
+                  <button id="btn-ap-resolve" class="btn btn-primary btn-sm" type="button">Re-solve physics</button>
+                </div>
               </div>
             </div>
           </div>

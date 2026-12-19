@@ -95,13 +95,13 @@
 }
 
 :root {
-  --topbar-h: 58px;
-  --sidebar-w: 256px;
-  --radius-xs: 7px;
-  --radius-sm: 9px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --topbar-h: 62px;
+  --sidebar-w: 274px;
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 13px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
 
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -448,14 +448,14 @@ textarea {
 
 .welcome-card,
 .auth-card {
-  width: min(560px, 100%);
+  width: min(620px, 100%);
   background: var(--surface);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
-  padding: 40px 38px 36px;
+  padding: 46px 44px 40px;
 }
 
 .welcome-card {
@@ -611,6 +611,35 @@ textarea {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-action-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.field-action-btn:hover:not(:disabled) {
+  opacity: 0.78;
+  text-decoration: underline;
+}
+
+.field-action-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .input,
@@ -828,6 +857,36 @@ textarea {
   color: var(--text-muted);
 }
 
+.sidebar-physics-card {
+  margin: 2px 4px 0;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.sp-row span {
+  color: var(--text-muted);
+}
+
+.sp-row strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
 .sidebar-footer {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--divider);
@@ -874,12 +933,12 @@ textarea {
 
 /* View A: Blended Compose Experience */
 .compose-view {
-  width: min(760px, 100%);
+  width: min(920px, 100%);
   margin: auto 0;
-  padding: 28px 0 40px;
+  padding: 32px 0 48px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
 }
 
 .compose-hero {
@@ -887,37 +946,37 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .compose-greeting {
   margin: 0;
-  font-size: clamp(1.9rem, 3.6vw, 2.5rem);
+  font-size: clamp(2.1rem, 4.1vw, 2.9rem);
   font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.12;
+  letter-spacing: -0.038em;
+  line-height: 1.1;
   text-wrap: balance;
 }
 
 .compose-subtitle {
   margin: 0;
-  max-width: 560px;
-  font-size: 14.5px;
+  max-width: 640px;
+  font-size: 15.5px;
   line-height: 1.55;
   color: var(--text-secondary);
 }
 
 .composer-shell {
   background: var(--surface);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-composer);
-  padding: 18px 20px 15px;
+  padding: 22px 24px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -982,11 +1041,11 @@ textarea {
   border: none;
   background: transparent;
   resize: none;
-  min-height: 108px;
-  font-size: 15px;
-  line-height: 1.55;
+  min-height: 148px;
+  font-size: 16px;
+  line-height: 1.58;
   color: var(--text);
-  padding: 2px 2px 0;
+  padding: 4px 2px 0;
 }
 
 .composer-textarea:focus {
@@ -1118,39 +1177,29 @@ textarea {
   font-size: 13px;
 }
 
-.example-row {
-  display: flex;
+.mood-physics-caption {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
   gap: 8px;
-  flex-wrap: wrap;
-}
-
-.example-label {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.example-chip {
-  appearance: none;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 5.5px 12px;
+  padding: 7px 14px;
   border-radius: 999px;
-  cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-xs);
 }
 
-.example-chip:hover {
-  border-color: var(--accent-border);
-  color: var(--text);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-xs);
+.mpc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
 }
 
 .pipeline-caption {
@@ -1195,10 +1244,10 @@ textarea {
 
 /* ---------- View B: Three.js Live Preview ---------- */
 .preview-view {
-  width: min(1040px, 100%);
+  width: min(1320px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .preview-topbar {
@@ -1309,7 +1358,7 @@ textarea {
 .three-viewport {
   position: relative;
   width: 100%;
-  height: clamp(360px, 50vh, 520px);
+  height: clamp(440px, 58vh, 660px);
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--divider);
   overflow: hidden;
@@ -1461,11 +1510,96 @@ textarea {
 /* Real Physics Summary Strip */
 .physics-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 12px;
   padding: 12px 18px;
   border-top: 1px solid var(--divider);
   background: var(--surface-subtle);
+}
+
+/* AutoPhysics V4 Tuning Drawer */
+.autophysics-drawer {
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ap-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ap-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.ap-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ap-label-row strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.ap-control input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+}
+
+.ap-control input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.ap-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ap-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ap-check input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+.ap-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .phys-metric {
@@ -1671,11 +1805,19 @@ textarea {
   .physics-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .ap-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 560px) {
   .physics-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ap-grid {
+    grid-template-columns: 1fr;
   }
 
   .composer-bar,

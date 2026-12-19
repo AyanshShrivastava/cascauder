@@ -21,17 +21,13 @@ import {
 } from "./engine/r15-rig.js";
 import {
   R15_PART_NAMES,
-  sampleAnimationAtTime,
+  samplePoseFast,
   wrapTimestamp,
 } from "./engine/easing.js";
 import {
   DEFAULT_PHYSICS_OPTIONS,
   solvePhysicsAnimation,
 } from "./engine/physics-solver.js";
-import {
-  buildBlockingPresets,
-  buildSeedAnimations,
-} from "./engine/seed-animations.js";
 import { generateFbxAscii } from "./engine/fbx-exporter.js";
 
 /* ==========================================================================
@@ -43,98 +39,144 @@ const MODEL_STORAGE = "animai_gemini_model";
 const THEME_STORAGE = "animai_theme";
 const SESSIONS_STORAGE = "animai_saved_sessions_v1";
 const DEFAULT_MODEL = "gemini-helium";
-const ALLOWED_FREE_MODELS = new Set([
-  "gemini-helium",
-  "gemini-4-hydrogen",
-  "gemini-3.5-flash-lite",
+const RETIRED_OR_NON_TEXT_RE = /(gemini-1\.5|gemini-2\.0|gemini-pro$|embedding|imagen|veo|omni|lyria|tts|transcribe|live|audio|image|banana|genie|decision|robotics)/i;
+const PAID_ONLY_IDS = new Set([
+  "gemini-4-carbon",
+  "gemini-4-neon",
+  "gemini-4-argon",
 ]);
 
-// Moods shape BOTH the Gemini pose direction AND the real Cascauder physics solver tuning
+function isAllowedModelId(id) {
+  const clean = String(id || "").trim();
+  if (!clean) return false;
+  if (PAID_ONLY_IDS.has(clean)) return false;
+  if (RETIRED_OR_NON_TEXT_RE.test(clean)) return false;
+  return /^(gemini-|gemma-)/i.test(clean);
+}
+
+// Moods drive BOTH Gemini pose direction AND distinct real-world physics laws (weight, gravity, aerodynamics & mid-air control)
 const MOOD_PROFILES = {
   general: {
     label: "General",
-    promptHint: "natural, balanced human movement with clean timing and readable silhouette",
+    summary: "Earth-like human baseline",
+    promptHint: "natural, balanced human movement with clean timing, readable silhouette, and natural momentum",
     physics: {
-      gravity: 38,
-      balanceStrength: 0.65,
+      massKg: 72,
+      gravity: 35,
+      airDensity: 1.225,
+      dragCoefficient: 0.95,
+      aerialControl: 0.6,
+      balanceStrength: 0.78,
       secondaryStiffness: 190,
-      secondaryDamping: 16,
+      secondaryDamping: 17,
       anticipationAmount: 0.25,
-      headStabilization: 0.6,
+      landingCushion: 0.78,
+      footLockStrength: 0.96,
+      headStabilization: 0.7,
+      conserveAngularMomentum: true,
     },
   },
   fighting: {
     label: "Fighting",
-    promptHint: "explosive combat choreography with sharp anticipation, strong hip/torso twist, grounded stance, and snappy follow-through",
+    summary: "Heavy armored high-impulse combat",
+    promptHint: "explosive combat choreography with sharp anticipation, hip/torso twist, grounded strikes, flying kicks or aerial slashes when fitting, and heavy follow-through",
     physics: {
-      gravity: 46,
-      balanceStrength: 0.72,
-      secondaryStiffness: 260,
-      secondaryDamping: 18,
-      anticipationAmount: 0.35,
-      headStabilization: 0.72,
+      massKg: 86,
+      gravity: 44,
+      airDensity: 1.225,
+      dragCoefficient: 0.78,
+      aerialControl: 0.76,
+      balanceStrength: 0.86,
+      secondaryStiffness: 300,
+      secondaryDamping: 21,
+      anticipationAmount: 0.48,
+      landingCushion: 0.96,
+      footLockStrength: 1.0,
+      headStabilization: 0.78,
+      conserveAngularMomentum: true,
     },
   },
   soft: {
     label: "Soft",
-    promptHint: "gentle, calm, fluid motion with cushioned settling and graceful overlapping follow-through",
+    summary: "Light floaty fluid motion",
+    promptHint: "gentle, calm, weightless fluid motion with graceful floating air drift, cushioned settling, and soft overlapping follow-through",
     physics: {
-      gravity: 28,
-      balanceStrength: 0.75,
-      secondaryStiffness: 115,
-      secondaryDamping: 14,
+      massKg: 54,
+      gravity: 24,
+      airDensity: 1.35,
+      dragCoefficient: 1.3,
+      aerialControl: 0.42,
+      balanceStrength: 0.82,
+      secondaryStiffness: 105,
+      secondaryDamping: 16,
       anticipationAmount: 0.14,
-      headStabilization: 0.8,
+      landingCushion: 1.08,
+      footLockStrength: 0.92,
+      headStabilization: 0.86,
+      conserveAngularMomentum: true,
     },
   },
   energetic: {
     label: "Energetic",
-    promptHint: "dynamic high-energy athletic motion with big arcs, springy bounce, and expressive airborne hang time",
+    summary: "Light agile high-arc aerials",
+    promptHint: "dynamic high-energy athletic motion with big parabolic arcs, expressive mid-air tucks/spins/kicks, springy bounce, and lively hang time",
     physics: {
-      gravity: 34,
-      balanceStrength: 0.58,
-      secondaryStiffness: 210,
-      secondaryDamping: 12,
-      anticipationAmount: 0.32,
-      headStabilization: 0.48,
+      massKg: 62,
+      gravity: 30,
+      airDensity: 1.225,
+      dragCoefficient: 1.05,
+      aerialControl: 0.88,
+      balanceStrength: 0.68,
+      secondaryStiffness: 235,
+      secondaryDamping: 14,
+      anticipationAmount: 0.42,
+      landingCushion: 0.9,
+      footLockStrength: 0.94,
+      headStabilization: 0.56,
+      conserveAngularMomentum: true,
     },
   },
   stealth: {
     label: "Stealth",
-    promptHint: "low crouched controlled movement, minimal vertical bounce, deliberate weight transfers, and alert steady head",
+    summary: "Dense silent overdamped control",
+    promptHint: "low crouched controlled movement, minimal vertical bounce, deliberate weight transfers, tight silent landings, and alert steady head",
     physics: {
-      gravity: 42,
-      balanceStrength: 0.85,
-      secondaryStiffness: 240,
-      secondaryDamping: 26,
-      anticipationAmount: 0.18,
-      headStabilization: 0.88,
+      massKg: 78,
+      gravity: 40,
+      airDensity: 1.225,
+      dragCoefficient: 0.85,
+      aerialControl: 0.65,
+      balanceStrength: 0.94,
+      secondaryStiffness: 260,
+      secondaryDamping: 30,
+      anticipationAmount: 0.16,
+      landingCushion: 1.15,
+      footLockStrength: 1.0,
+      headStabilization: 0.94,
+      conserveAngularMomentum: true,
     },
   },
   cinematic: {
     label: "Cinematic",
-    promptHint: "dramatic heroic silhouette, deliberate anticipation holds, sweeping limb arcs, and weighted follow-through",
+    summary: "Heroic weighted sweeping hang time",
+    promptHint: "dramatic heroic silhouette, deliberate anticipation holds, sweeping mid-air poses with dramatic hang time, and weighted landing recovery",
     physics: {
-      gravity: 32,
-      balanceStrength: 0.68,
-      secondaryStiffness: 155,
-      secondaryDamping: 13,
-      anticipationAmount: 0.38,
-      headStabilization: 0.65,
+      massKg: 82,
+      gravity: 26,
+      airDensity: 1.3,
+      dragCoefficient: 1.22,
+      aerialControl: 0.82,
+      balanceStrength: 0.76,
+      secondaryStiffness: 145,
+      secondaryDamping: 14,
+      anticipationAmount: 0.52,
+      landingCushion: 1.04,
+      footLockStrength: 0.96,
+      headStabilization: 0.72,
+      conserveAngularMomentum: true,
     },
   },
 };
-
-const BLOCKING_PRESETS = buildBlockingPresets();
-const SEED_ANIMS = buildSeedAnimations();
-
-const STARTER_ITEMS = [
-  { id: "blocking_leap_slash", type: "blocking", label: "Leap Slash", meta: "Fighting · Physics" },
-  { id: "blocking_vault_jump", type: "blocking", label: "Vault Jump", meta: "Energetic · Physics" },
-  { id: "blocking_walk_stride", type: "blocking", label: "Walk Stride", meta: "General · Loop" },
-  { id: "sword_slash", type: "seed", label: "Sword Slash Combo", meta: "Fighting · 1.2s" },
-  { id: "walk_cycle", type: "seed", label: "Natural Walk Cycle", meta: "General · 0.8s" },
-];
 
 /* ==========================================================================
    2. Application State
@@ -167,6 +209,7 @@ const state = {
   cameraPreset: "three_quarter",
   showGuides: true,
   lastFrameMs: performance.now(),
+  physicsOverrides: null,
 
   // Speech recognition
   recognition: null,
@@ -204,6 +247,7 @@ const dom = {
   setupKeyInput: $("setup-key-input"),
   btnToggleKeyVis: $("btn-toggle-key-vis"),
   setupModelSelect: $("setup-model-select"),
+  btnRefreshModels: $("btn-refresh-models"),
   apikeyError: $("apikey-error"),
   btnSaveApiKey: $("btn-save-apikey"),
   btnClearApiKey: $("btn-clear-apikey"),
@@ -213,7 +257,13 @@ const dom = {
   savedList: $("saved-list"),
   savedCount: $("saved-count"),
   savedEmpty: $("saved-empty"),
-  starterList: $("starter-list"),
+  spMood: $("sp-mood"),
+  spMass: $("sp-mass"),
+  spGravity: $("sp-gravity"),
+  spDrag: $("sp-drag"),
+  spAerial: $("sp-aerial"),
+  spBalance: $("sp-balance"),
+  spFootlock: $("sp-footlock"),
   btnSidebarGuides: $("btn-sidebar-guides"),
   guidesState: $("guides-state"),
   btnManageKey: $("btn-manage-key"),
@@ -228,6 +278,7 @@ const dom = {
   speechStatus: $("speech-status"),
   speechStatusText: $("speech-status-text"),
   moodBtns: Array.from(document.querySelectorAll("[data-mood]")),
+  moodPhysicsText: $("mood-physics-text"),
   composeDuration: $("compose-duration"),
   durationParsed: $("duration-parsed"),
   btnSpeak: $("btn-speak"),
@@ -235,7 +286,6 @@ const dom = {
   btnGenerate: $("btn-generate"),
   generateLabel: $("generate-label"),
   composeStatus: $("compose-status"),
-  exampleChips: Array.from(document.querySelectorAll("[data-example]")),
 
   // Preview Header & Three.js
   animTitleInput: $("anim-title-input"),
@@ -266,10 +316,35 @@ const dom = {
 
   // Physics stats
   statZmp: $("stat-zmp"),
+  statMass: $("stat-mass"),
+  statImpact: $("stat-impact"),
+  statDrag: $("stat-drag"),
   statSpeed: $("stat-speed"),
   statSlide: $("stat-slide"),
   statAir: $("stat-air"),
-  statGravity: $("stat-gravity"),
+
+  // AutoPhysics V4 tuning drawer
+  btnPhysicsDrawer: $("btn-physics-drawer"),
+  autophysicsDrawer: $("autophysics-drawer"),
+  apMass: $("ap-mass"),
+  apMassVal: $("ap-mass-val"),
+  apGravity: $("ap-gravity"),
+  apGravityVal: $("ap-gravity-val"),
+  apDrag: $("ap-drag"),
+  apDragVal: $("ap-drag-val"),
+  apAerial: $("ap-aerial"),
+  apAerialVal: $("ap-aerial-val"),
+  apBalance: $("ap-balance"),
+  apBalanceVal: $("ap-balance-val"),
+  apFootlock: $("ap-footlock"),
+  apFootlockVal: $("ap-footlock-val"),
+  apCushion: $("ap-cushion"),
+  apCushionVal: $("ap-cushion-val"),
+  apSpring: $("ap-spring"),
+  apSpringVal: $("ap-spring-val"),
+  apMomentum: $("ap-momentum"),
+  btnApReset: $("btn-ap-reset"),
+  btnApResolve: $("btn-ap-resolve"),
 
   // Approval, Refine, Export
   approvalCard: $("approval-card"),
@@ -304,14 +379,14 @@ function getApiKey() {
 function getModel() {
   try {
     const saved = (localStorage.getItem(MODEL_STORAGE) || DEFAULT_MODEL).trim();
-    return ALLOWED_FREE_MODELS.has(saved) ? saved : DEFAULT_MODEL;
+    return isAllowedModelId(saved) ? saved : DEFAULT_MODEL;
   } catch {
     return DEFAULT_MODEL;
   }
 }
 
 function saveKey(key, model) {
-  const safeModel = ALLOWED_FREE_MODELS.has(model) ? model : DEFAULT_MODEL;
+  const safeModel = isAllowedModelId(model) ? model.trim() : DEFAULT_MODEL;
   try {
     if (key) localStorage.setItem(KEY_STORAGE, key.trim());
     else localStorage.removeItem(KEY_STORAGE);
@@ -320,6 +395,92 @@ function saveKey(key, model) {
     // Ignore storage errors in restricted environments
   }
   updateKeyBadges();
+}
+
+function ensureModelOption(modelId) {
+  if (!dom.setupModelSelect || !isAllowedModelId(modelId)) return;
+  const exists = Array.from(dom.setupModelSelect.options).some((opt) => opt.value === modelId);
+  if (!exists) {
+    const opt = document.createElement("option");
+    opt.value = modelId;
+    opt.textContent = modelId;
+    dom.setupModelSelect.appendChild(opt);
+  }
+  dom.setupModelSelect.value = modelId;
+}
+
+async function refreshLiveModels() {
+  const apiKey = (dom.setupKeyInput.value || getApiKey()).trim();
+  if (!apiKey) {
+    showNotice(dom.apikeyError, "Paste your Gemini API key first to load your live model list.", "warn");
+    dom.setupKeyInput.focus();
+    return;
+  }
+
+  dom.btnRefreshModels.disabled = true;
+  dom.btnRefreshModels.textContent = "Loading…";
+  showNotice(dom.apikeyError, "", "");
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`
+    );
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        if (err?.error?.message) detail = err.error.message;
+      } catch {
+        // Keep status text
+      }
+      throw new Error(detail);
+    }
+
+    const payload = await res.json();
+    const rawModels = Array.isArray(payload.models) ? payload.models : [];
+    const usable = rawModels
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => ({
+        id: String(m.name || "").replace(/^models\//, ""),
+        label: String(m.displayName || m.name || "").replace(/^models\//, ""),
+      }))
+      .filter((m) => isAllowedModelId(m.id));
+
+    if (usable.length === 0) {
+      throw new Error("No compatible text models were returned for this API key.");
+    }
+
+    const geminiList = usable.filter((m) => m.id.startsWith("gemini-"));
+    const gemmaList = usable.filter((m) => m.id.startsWith("gemma-"));
+    const current = dom.setupModelSelect.value || getModel();
+
+    dom.setupModelSelect.innerHTML = "";
+    const addGroup = (label, items) => {
+      if (!items.length) return;
+      const og = document.createElement("optgroup");
+      og.label = label;
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.label;
+        og.appendChild(opt);
+      }
+      dom.setupModelSelect.appendChild(og);
+    };
+
+    addGroup("Gemini Models (Live)", geminiList);
+    addGroup("Gemma Open Models (Live)", gemmaList);
+
+    if (Array.from(dom.setupModelSelect.options).some((o) => o.value === current)) {
+      dom.setupModelSelect.value = current;
+    }
+    showNotice(dom.apikeyError, `Loaded ${usable.length} live Gemini & Gemma models from your API key.`, "ok");
+  } catch (err) {
+    showNotice(dom.apikeyError, `Could not load live models: ${err.message}`, "error");
+  } finally {
+    dom.btnRefreshModels.disabled = false;
+    dom.btnRefreshModels.textContent = "Refresh live list";
+  }
 }
 
 function loadTheme() {
@@ -575,14 +736,15 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const sysPrompt = [
-    "You are a senior Roblox R15 animation director preparing sparse blocking poses for a Cascadeur-style physics solver.",
-    "The physics solver automatically computes Center of Mass balance, parabolic gravity arcs, angular momentum, spring-damper secondary motion, and 2-bone foot pin IK.",
-    "So your job is ONLY to author 4 to 6 clean, expressive sparse blocking poses in pure JSON.",
+    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V4 solver (with real character mass, quadratic aerial aerodynamics, 3-axis angular momentum conservation L=I·ω, and mid-air counter-torque).",
+    "The solver computes CoM balance, RK2 gravity+drag arcs, mid-air limb reaction torque, aerodynamic limb trail, 240Hz spring-damper dynamics, multi-frame takeoff crouch, kinetic-energy landing cushion, and 2-bone foot pin IK.",
+    "Author 4 to 7 clean, expressive sparse blocking poses in pure JSON.",
     "Valid joints: LowerTorso, UpperTorso, Head, LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand, LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot.",
     "Roblox coordinate conventions (character faces -Z):",
     "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward; positive LowerTorso position[1] lifts hips off floor (jump).",
     "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips.",
-    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps/leaps.",
+    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, leaps, flips, vaults, flying kicks, and mid-air slashes.",
+    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose such as tucked flip, twisted slash, or flying kick with LowerTorso position[1] between 1.4 and 3.8 studs and both feet false) followed by a grounded landing crouch pose.",
     "Respond ONLY with raw valid JSON matching this schema:",
     `{"name": string, "loop": boolean, "blockingPoses": [{"time": number, "name": string, "airborne": boolean, "contacts": {"LeftFoot": boolean, "RightFoot": boolean}, "poses": [{"joint": string, "position": [number,number,number], "rotationDeg": [number,number,number]}]}]}`,
   ].join("\n");
@@ -598,17 +760,33 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
     .filter(Boolean)
     .join("\n\n");
 
+  // Gemma 3 does not support systemInstruction or responseMimeType on generateContent
+  const isLegacyGemma = /^gemma-3/i.test(model);
+  const requestBody = isLegacyGemma
+    ? {
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: `${sysPrompt}\n\n${userParts}` }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.5,
+        },
+      }
+    : {
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userParts }] }],
+        generationConfig: {
+          temperature: 0.5,
+          responseMimeType: "application/json",
+        },
+      };
+
   const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: sysPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userParts }] }],
-      generationConfig: {
-        temperature: 0.5,
-        responseMimeType: "application/json",
-      },
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   if (!res.ok) {
@@ -632,7 +810,12 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/, "");
 
-  const parsed = JSON.parse(stripped);
+  const jsonStart = stripped.indexOf("{");
+  const jsonEnd = stripped.lastIndexOf("}");
+  const jsonCandidate =
+    jsonStart >= 0 && jsonEnd > jsonStart ? stripped.slice(jsonStart, jsonEnd + 1) : stripped;
+
+  const parsed = JSON.parse(jsonCandidate);
   const blockingPoses = sanitizeBlockingPoses(parsed.blockingPoses, duration);
 
   return {
@@ -643,67 +826,43 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses }) {
   };
 }
 
-/**
- * Intelligent full-body local blocking pose fallback — still fed directly
- * into the REAL Cascauder 16-bone physics solver!
- */
-function buildFallbackBlockingPoses(prompt, mood, duration) {
-  const p = (prompt || "").toLowerCase();
-
-  let presetKey = "blocking_leap_slash";
-  if (/\b(jump|vault|leap|hop|flip|parkour)\b/.test(p) && !/\b(slash|sword)\b/.test(p)) {
-    presetKey = "blocking_vault_jump";
-  } else if (/\b(walk|stride|run|march|stealth|sneak|patrol|jog)\b/.test(p)) {
-    presetKey = "blocking_walk_stride";
-  } else if (/\b(slash|sword|strike|fight|punch|kick|combo|attack)\b/.test(p)) {
-    presetKey = "blocking_leap_slash";
-  } else if (mood === "stealth" || mood === "soft") {
-    presetKey = "blocking_walk_stride";
-  } else if (mood === "energetic") {
-    presetKey = "blocking_vault_jump";
+function renderMoodPhysicsInfo(moodKey = state.mood) {
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const p = { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics, ...(state.physicsOverrides || {}) };
+  const massKg = Math.round(p.massKg ?? 72);
+  const cd = Number(p.dragCoefficient ?? 0.95).toFixed(2);
+  if (dom.moodPhysicsText) {
+    dom.moodPhysicsText.textContent =
+      `${profile.label} physics · ${massKg} kg · ${Math.round(p.gravity)} st/s² · Cd ${cd} aero · ${profile.summary}`;
   }
-
-  const preset = BLOCKING_PRESETS[presetKey];
-  const scale = duration / Math.max(0.05, preset.duration);
-
-  const scaledPoses = preset.blockingPoses.map((kf) => ({
-    ...kf,
-    time: Math.round(kf.time * scale * 1000) / 1000,
-    poses: kf.poses.map((pose) => ({ ...pose })),
-  }));
-
-  const label = prompt.trim()
-    ? prompt
-        .trim()
-        .split(/\s+/)
-        .slice(0, 4)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(" ")
-    : preset.name;
-
-  return {
-    name: label.slice(0, 48),
-    loop: preset.loop,
-    blockingPoses: scaledPoses,
-    duration,
-  };
+  if (dom.spMood) {
+    dom.spMood.textContent = profile.label;
+    dom.spMass.textContent = `${massKg} kg`;
+    dom.spGravity.textContent = `${Math.round(p.gravity)} st/s²`;
+    dom.spDrag.textContent = `Cd ${cd}`;
+    dom.spAerial.textContent = `${Math.round((p.aerialControl ?? 0.6) * 100)}%`;
+    dom.spBalance.textContent = `${Math.round(p.balanceStrength * 100)}%`;
+    dom.spFootlock.textContent = `${Math.round((p.footLockStrength ?? 0.96) * 100)}%`;
+  }
 }
 
-function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source }) {
+function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, customPhysics = null }) {
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
+  const mergedPhysics = {
+    ...DEFAULT_PHYSICS_OPTIONS,
+    ...profile.physics,
+    ...(customPhysics || state.physicsOverrides || {}),
+  };
   const result = solvePhysicsAnimation({
     name,
     duration,
     loop,
-    priority: mood === "stealth" || mood === "general" && loop ? "Movement" : "Action",
+    priority: mood === "stealth" || (mood === "general" && loop) ? "Movement" : "Action",
     source,
     fps: 30,
     bakeMode: "dense",
     blockingPoses,
-    physics: {
-      ...DEFAULT_PHYSICS_OPTIONS,
-      ...profile.physics,
-    },
+    physics: mergedPhysics,
   });
 
   state.solvedAnimation = result.solvedAnimation;
@@ -716,6 +875,50 @@ function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source }) 
   state.loop = result.solvedAnimation.loop;
   state.savedForCurrent = false;
   state.activeSessionId = null;
+}
+
+function syncAutoPhysicsSliders(opts) {
+  if (!dom.apGravity) return;
+  const p = opts || state.physicsReport?.options || DEFAULT_PHYSICS_OPTIONS;
+  const massKg = Math.round(p.massKg ?? 72);
+  dom.apMass.value = String(massKg);
+  dom.apMassVal.textContent = `${massKg} kg`;
+  const grav = Math.round(p.gravity ?? 35);
+  dom.apGravity.value = String(grav);
+  dom.apGravityVal.textContent = `${grav} st/s²`;
+  const cd = Number(p.dragCoefficient ?? 0.95);
+  dom.apDrag.value = String(cd.toFixed(2));
+  dom.apDragVal.textContent = cd.toFixed(2);
+  const aerPct = Math.round((p.aerialControl ?? 0.6) * 100);
+  dom.apAerial.value = String(aerPct);
+  dom.apAerialVal.textContent = `${aerPct}%`;
+  const balPct = Math.round((p.balanceStrength ?? 0.76) * 100);
+  dom.apBalance.value = String(balPct);
+  dom.apBalanceVal.textContent = `${balPct}%`;
+  const lockPct = Math.round((p.footLockStrength ?? 0.96) * 100);
+  dom.apFootlock.value = String(lockPct);
+  dom.apFootlockVal.textContent = `${lockPct}%`;
+  const cushPct = Math.round((p.landingCushion ?? 0.78) * 100);
+  dom.apCushion.value = String(cushPct);
+  dom.apCushionVal.textContent = `${cushPct}%`;
+  const spr = Math.round(p.secondaryStiffness ?? 190);
+  dom.apSpring.value = String(spr);
+  dom.apSpringVal.textContent = String(spr);
+  dom.apMomentum.checked = p.conserveAngularMomentum !== false;
+}
+
+function readAutoPhysicsFromDrawer() {
+  return {
+    massKg: Number(dom.apMass.value) || 72,
+    gravity: Number(dom.apGravity.value) || 35,
+    dragCoefficient: Number(dom.apDrag.value),
+    aerialControl: (Number(dom.apAerial.value) || 0) / 100,
+    balanceStrength: (Number(dom.apBalance.value) || 0) / 100,
+    footLockStrength: (Number(dom.apFootlock.value) || 0) / 100,
+    landingCushion: (Number(dom.apCushion.value) || 0) / 100,
+    secondaryStiffness: Number(dom.apSpring.value) || 190,
+    conserveAngularMomentum: Boolean(dom.apMomentum.checked),
+  };
 }
 
 async function handleGenerate(prompt, mood, duration, isRefine = false) {
@@ -745,35 +948,21 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
   }
 
   try {
-    let draft;
-    let usedFallback = false;
-    let fallbackMsg = "";
-
     dom.generateLabel.textContent = "Drafting poses…";
-    try {
-      draft = await draftPosesWithGemini({
-        prompt: trimmed,
-        mood,
-        duration,
-        existingPoses: isRefine ? state.blockingPoses : null,
-      });
-    } catch (err) {
-      usedFallback = true;
-      fallbackMsg = err.message || "Request failed";
-    }
+    const draft = await draftPosesWithGemini({
+      prompt: trimmed,
+      mood,
+      duration,
+      existingPoses: isRefine ? state.blockingPoses : null,
+    });
 
-    if (!draft) {
-      draft = buildFallbackBlockingPoses(trimmed, mood, duration);
-    }
+    // Always run real-world mood-calibrated physics on the AI-drafted poses
+    dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} physics…`;
+    await new Promise((r) => setTimeout(r, 12));
 
-    // Always run the REAL Cascauder physics solver on the drafted poses
-    dom.solvingLabel.textContent = "Solving balance, gravity & IK…";
-    await new Promise((r) => setTimeout(r, 20)); // Let UI paint progress state
+    const sourceLabel = `Gemini (${draft.model}) + AutoPhysics V4 Aero (${MOOD_PROFILES[mood]?.label || "General"})`;
 
-    const sourceLabel = usedFallback
-      ? "Cascauder Physics (Fallback)"
-      : `Gemini (${draft.model}) + Cascauder Physics`;
-
+    if (!isRefine) state.physicsOverrides = null;
     runPhysicsSolve({
       name: isRefine ? state.solvedAnimation?.name || draft.name : draft.name,
       duration,
@@ -784,22 +973,21 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     });
 
     state.mood = mood;
+    renderMoodPhysicsInfo(mood);
     openPreviewView();
 
-    if (usedFallback) {
-      showNotice(
-        dom.previewNotice,
-        `Could not reach Gemini (${fallbackMsg}). Applied local pose blocking and solved real physics instead.`,
-        "warn"
-      );
-    } else if (isRefine) {
-      showNotice(dom.previewNotice, "Updated poses and re-solved physics successfully.", "ok");
+    if (isRefine) {
+      showNotice(dom.previewNotice, "Updated poses and re-solved mood physics successfully.", "ok");
     }
 
     dom.refineCard.classList.add("hidden");
   } catch (err) {
     const target = isRefine ? dom.previewNotice : dom.composeStatus;
-    showNotice(target, `Could not generate animation: ${err.message}`, "error");
+    showNotice(
+      target,
+      `Could not generate poses from Gemini: ${err.message}. Check your API key, model selection, or try again.`,
+      "error"
+    );
   } finally {
     state.busy = false;
     dom.btnGenerate.disabled = false;
@@ -917,7 +1105,7 @@ function setScreen(screen) {
 
   if (screen === "apikey") {
     dom.setupKeyInput.value = getApiKey();
-    dom.setupModelSelect.value = getModel();
+    ensureModelOption(getModel());
     dom.apikeyError.classList.add("hidden");
     updateKeyBadges();
     setTimeout(() => dom.setupKeyInput.focus(), 30);
@@ -982,8 +1170,9 @@ function syncPreviewUI() {
     })
     .join("");
 
-  // Real physics report metrics (Cascadeur-R15-ZMP-Verlet-v2)
+  // Real physics report metrics (AnimAi-AutoPhysics-V4-Aero)
   const rep = state.physicsReport;
+  const aero = rep?.aerodynamics;
   const zmpPct = rep?.momentum?.zmpStabilityPct;
   dom.statZmp.textContent =
     typeof zmpPct === "number"
@@ -992,6 +1181,32 @@ function syncPreviewUI() {
         ? "Airborne"
         : "—";
   dom.statZmp.title = "Percentage of grounded stance frames with Zero-Moment Point inside the support polygon";
+
+  const massKg = aero?.effectiveMassKg ?? rep?.options?.massKg;
+  if (dom.statMass) {
+    dom.statMass.textContent = typeof massKg === "number" ? `${Math.round(massKg)} kg` : "—";
+    dom.statMass.title = typeof aero?.weightNewtons === "number"
+      ? `Character weight: ${aero.weightNewtons.toFixed(0)} N (${Math.round(massKg)} kg at ${(rep?.gravity * 0.28).toFixed(2)} m/s²)`
+      : "Effective character body mass";
+  }
+
+  if (dom.statImpact) {
+    const grfBw = rep?.momentum?.peakGrfBw;
+    const grfN = rep?.momentum?.peakGrfNewtons;
+    dom.statImpact.textContent = typeof grfBw === "number" ? `${grfBw.toFixed(2)}× BW` : "—";
+    dom.statImpact.title = typeof grfN === "number"
+      ? `Peak Ground Reaction Force: ${Math.round(grfN)} N (${grfBw.toFixed(2)}× bodyweight)`
+      : "Peak Ground Reaction Force measured in multiples of character bodyweight";
+  }
+
+  if (dom.statDrag) {
+    const dragN = aero?.peakDragNewtons;
+    dom.statDrag.textContent = typeof dragN === "number" ? `${dragN.toFixed(1)} N` : "—";
+    dom.statDrag.title = aero
+      ? `Peak quadratic air drag (Cd ${Number(aero.dragCoefficient).toFixed(2)}, max pose area ${aero.maxProjectedAreaM2.toFixed(2)} m²)`
+      : "Peak aerodynamic drag force opposing motion";
+  }
+
   dom.statSpeed.textContent =
     typeof rep?.momentum?.peakLinearSpeed === "number"
       ? `${rep.momentum.peakLinearSpeed.toFixed(1)} st/s`
@@ -1001,12 +1216,17 @@ function syncPreviewUI() {
       ? `${rep.footSlideStuds.maxStuds.toFixed(2)} st`
       : "—";
   dom.statSlide.title = "Maximum horizontal slip of a planted foot during grounded contact frames";
-  dom.statAir.textContent =
-    typeof rep?.momentum?.airborneFrames === "number"
-      ? String(rep.momentum.airborneFrames)
-      : "0";
-  dom.statGravity.textContent =
-    typeof rep?.options?.gravity === "number" ? `${rep.options.gravity.toFixed(0)} st/s²` : "38 st/s²";
+
+  const airFrames = rep?.momentum?.airborneFrames ?? 0;
+  const hangSec = aero?.hangTimeSec;
+  dom.statAir.textContent = typeof hangSec === "number" && hangSec > 0
+    ? `${airFrames} (${hangSec.toFixed(2)}s)`
+    : String(airFrames);
+  dom.statAir.title = aero
+    ? `Airborne frames · peak altitude ${aero.peakAltitudeStuds.toFixed(2)} studs · spin speedup ${aero.peakSpinRatio.toFixed(2)}×`
+    : "Frames spent airborne";
+
+  syncAutoPhysicsSliders(rep?.options);
 
   // Toggle Approval vs Export panel
   dom.approvalCard.classList.toggle("hidden", state.savedForCurrent);
@@ -1016,10 +1236,15 @@ function syncPreviewUI() {
   renderSidebar();
 }
 
+let lastTimeLabel = "";
 function updateTransportUI() {
   const anim = getActiveAnimation();
   if (!anim) return;
-  dom.timeNow.textContent = state.currentTime.toFixed(2);
+  const label = state.currentTime.toFixed(2);
+  if (label !== lastTimeLabel) {
+    lastTimeLabel = label;
+    dom.timeNow.textContent = label;
+  }
   dom.scrubber.value = String(Math.max(0, Math.min(anim.duration, state.currentTime)));
   dom.playLabel.textContent = state.playing ? "Pause" : "Play";
   dom.iconPause.classList.toggle("hidden", !state.playing);
@@ -1051,17 +1276,7 @@ function renderSidebar() {
     })
     .join("");
 
-  dom.starterList.innerHTML = STARTER_ITEMS.map(
-    (item) => `
-      <li class="nav-item">
-        <button class="nav-item-btn" type="button" data-load-starter="${item.id}" data-starter-type="${item.type}">
-          <span class="nav-item-title">${escapeHtml(item.label)}</span>
-          <span class="nav-item-meta">${escapeHtml(item.meta)}</span>
-        </button>
-      </li>
-    `
-  ).join("");
-
+  renderMoodPhysicsInfo(state.mood);
   dom.guidesState.textContent = state.showGuides ? "On" : "Off";
   dom.btnSidebarGuides.setAttribute("aria-pressed", String(state.showGuides));
 }
@@ -1199,6 +1414,8 @@ function bindEvents() {
     dom.btnToggleKeyVis.textContent = isPass ? "Hide" : "Show";
   });
 
+  dom.btnRefreshModels.addEventListener("click", refreshLiveModels);
+
   dom.apikeyForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const key = dom.setupKeyInput.value.trim();
@@ -1270,66 +1487,13 @@ function bindEvents() {
     openPreviewView();
   });
 
-  dom.starterList.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-load-starter]");
-    if (!btn) return;
-    const id = btn.dataset.loadStarter;
-    const type = btn.dataset.starterType;
-
-    if (type === "blocking" && BLOCKING_PRESETS[id]) {
-      const preset = BLOCKING_PRESETS[id];
-      const mood = id.includes("slash") ? "fighting" : id.includes("vault") ? "energetic" : "general";
-      runPhysicsSolve({
-        name: preset.name,
-        duration: preset.duration,
-        loop: preset.loop,
-        mood,
-        blockingPoses: preset.blockingPoses,
-        source: "Cascauder Physics (Starter)",
-      });
-      state.mood = mood;
-      openPreviewView();
-    } else if (type === "seed" && SEED_ANIMS[id]) {
-      const seed = SEED_ANIMS[id];
-      const mood = id === "sword_slash" ? "fighting" : "general";
-      const report = solvePhysicsAnimation({
-        name: seed.name,
-        duration: seed.duration,
-        loop: seed.loop,
-        priority: seed.priority,
-        source: "Cascauder Physics (Starter)",
-        fps: 30,
-        bakeMode: "dense",
-        blockingPoses: seed.keyframes.map((kf) => ({
-          time: kf.time,
-          name: kf.name,
-          poses: kf.poses,
-        })),
-        physics: {
-          ...DEFAULT_PHYSICS_OPTIONS,
-          ...MOOD_PROFILES[mood].physics,
-        },
-      });
-      state.solvedAnimation = report.solvedAnimation;
-      state.rawAnimation = report.rawAnimation;
-      state.physicsReport = report.physicsReport;
-      state.blockingPoses = seed.keyframes;
-      state.mood = mood;
-      state.viewMode = "physics";
-      state.savedForCurrent = false;
-      state.activeSessionId = null;
-      state.currentTime = 0;
-      state.playing = true;
-      state.loop = report.solvedAnimation.loop;
-      openPreviewView();
-    }
-  });
-
-  // Mood selectors
+  // Mood selectors update active real-world physics immediately
   dom.moodBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       state.mood = btn.dataset.mood;
+      state.physicsOverrides = null;
       dom.moodBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      renderMoodPhysicsInfo(state.mood);
     });
   });
 
@@ -1337,17 +1501,6 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       state.refineMood = btn.dataset.refineMood;
       dom.refineMoodBtns.forEach((b) => b.classList.toggle("active", b === btn));
-    });
-  });
-
-  // Example prompt chips
-  dom.exampleChips.forEach((chip) => {
-    chip.addEventListener("click", () => {
-      dom.promptTextarea.value = chip.dataset.example || "";
-      const m = chip.dataset.exampleMood || "general";
-      state.mood = m;
-      dom.moodBtns.forEach((b) => b.classList.toggle("active", b.dataset.mood === m));
-      dom.promptTextarea.focus();
     });
   });
 
@@ -1430,6 +1583,52 @@ function bindEvents() {
     if (!state.rawAnimation) return;
     state.viewMode = state.viewMode === "physics" ? "raw" : "physics";
     syncPreviewUI();
+  });
+
+  // AutoPhysics V4 real-time tuning drawer
+  dom.btnPhysicsDrawer.addEventListener("click", () => {
+    const isHidden = dom.autophysicsDrawer.classList.toggle("hidden");
+    dom.btnPhysicsDrawer.setAttribute("aria-expanded", String(!isHidden));
+  });
+
+  const updateApLabels = () => {
+    dom.apMassVal.textContent = `${dom.apMass.value} kg`;
+    dom.apGravityVal.textContent = `${dom.apGravity.value} st/s²`;
+    dom.apDragVal.textContent = Number(dom.apDrag.value).toFixed(2);
+    dom.apAerialVal.textContent = `${dom.apAerial.value}%`;
+    dom.apBalanceVal.textContent = `${dom.apBalance.value}%`;
+    dom.apFootlockVal.textContent = `${dom.apFootlock.value}%`;
+    dom.apCushionVal.textContent = `${dom.apCushion.value}%`;
+    dom.apSpringVal.textContent = dom.apSpring.value;
+  };
+  [dom.apMass, dom.apGravity, dom.apDrag, dom.apAerial, dom.apBalance, dom.apFootlock, dom.apCushion, dom.apSpring].forEach((el) => {
+    el.addEventListener("input", updateApLabels);
+  });
+
+  dom.btnApReset.addEventListener("click", () => {
+    state.physicsOverrides = null;
+    const profile = MOOD_PROFILES[state.mood] || MOOD_PROFILES.general;
+    syncAutoPhysicsSliders({ ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics });
+    renderMoodPhysicsInfo(state.mood);
+    showToast("Reset physics tuning to mood defaults");
+  });
+
+  dom.btnApResolve.addEventListener("click", () => {
+    if (!state.blockingPoses || !state.solvedAnimation) return;
+    const overrides = readAutoPhysicsFromDrawer();
+    state.physicsOverrides = overrides;
+    runPhysicsSolve({
+      name: state.solvedAnimation.name,
+      duration: state.solvedAnimation.duration,
+      loop: state.loop,
+      mood: state.mood,
+      blockingPoses: state.blockingPoses,
+      source: state.solvedAnimation.source || "AutoPhysics V4 Aero",
+      customPhysics: overrides,
+    });
+    renderMoodPhysicsInfo(state.mood);
+    syncPreviewUI();
+    showToast("Re-solved AutoPhysics V4 (Aero)");
   });
 
   dom.speedSelect.addEventListener("change", () => {
@@ -1520,7 +1719,7 @@ function animate(now) {
       updateTransportUI();
     }
 
-    const sampled = sampleAnimationAtTime(anim, state.currentTime);
+    const sampled = samplePoseFast(anim, state.currentTime);
     rig.applySampledPose(sampled);
 
     if (state.showGuides && state.physicsReport && state.viewMode === "physics") {
@@ -1542,6 +1741,7 @@ applyTheme(state.theme);
 bindEvents();
 updateKeyBadges();
 updateDurationPreview();
+renderMoodPhysicsInfo(state.mood);
 
 if (getApiKey()) {
   setScreen("studio");
