@@ -10,8 +10,8 @@ const projectRoot = existsSync(resolve(__dirname, "..", "package.json"))
   : resolve(__dirname, "..", "..");
 
 function parseArgs(argv: string[]) {
-  let port = Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 8501);
-  let host = process.env.ANIM_PREVIEWER_HOST;
+  let port = Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 3000);
+  let host = process.env.ANIM_PREVIEWER_HOST ?? "0.0.0.0";
   let dataDir =
     process.env.ANIM_PREVIEWER_DATA ?? resolve(projectRoot, "data");
 

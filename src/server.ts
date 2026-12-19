@@ -67,14 +67,14 @@ export async function startPreviewerServer(
 ): Promise<RunningPreviewerServer> {
   const projectRoot = resolveProjectRoot();
   const requestedPort =
-    options.port ?? Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 8501);
-  const host = options.host ?? process.env.ANIM_PREVIEWER_HOST; // undefined -> dual-stack localhost + 127.0.0.1
+    options.port ?? Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 3000);
+  const host = options.host ?? process.env.ANIM_PREVIEWER_HOST ?? "0.0.0.0";
   const dataDir =
     options.dataDir ??
     process.env.ANIM_PREVIEWER_DATA ??
     resolve(projectRoot, "data");
 
-  let activeBaseUrl = `http://localhost:${requestedPort || 8501}`;
+  let activeBaseUrl = `http://localhost:${requestedPort || 3000}`;
   const getBaseUrl = () => activeBaseUrl;
   const store = new PreviewerStore(dataDir, activeBaseUrl);
   const vision = new VisionRenderer(store, getBaseUrl);
@@ -82,9 +82,10 @@ export async function startPreviewerServer(
   const app = express();
   app.use(express.json({ limit: "8mb" }));
 
-  // Enforce strictly local-only access even when bound dual-stack for localhost + 127.0.0.1
+  // Optional strict local-only mode (disabled by default for proxied cloud preview environments)
+  const localOnly = process.env.ANIM_PREVIEWER_LOCAL_ONLY === "true";
   app.use((req, res, next) => {
-    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+    if (localOnly && !isLoopbackAddress(req.socket.remoteAddress)) {
       res.status(403).json({ error: "Local-only service: loopback access required" });
       return;
     }

@@ -79,6 +79,8 @@ export class VisionRenderer {
           ...(executablePath ? { executablePath } : {}),
           headless: true,
           args: [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
             "--use-gl=angle",
             "--use-angle=swiftshader",
             "--enable-webgl",
