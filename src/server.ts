@@ -26,6 +26,8 @@ function resolveProjectRoot(): string {
 }
 
 function resolvePublicDir(): string {
+  const docsDir = resolve(resolveProjectRoot(), "docs");
+  if (existsSync(join(docsDir, "index.html"))) return docsDir;
   const distPublic = join(__dirname, "public");
   if (existsSync(distPublic)) return distPublic;
   return resolve(resolveProjectRoot(), "src", "public");

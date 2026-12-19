@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="animai-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b5bfd" />
+      <stop offset="52%" stop-color="#6d4aff" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <linearGradient id="animai-stroke" x1="16" y1="50" x2="48" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#dbeafe" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#animai-bg)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="rgba(255,255,255,0.28)" stroke-width="1.5" />
+  <path
+    d="M17.5 47.5L28.6 17.6C29.7 14.7 34.3 14.7 35.4 17.6L46.5 47.5"
+    stroke="url(#animai-stroke)"
+    stroke-width="6.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M21 38.2C26.2 31.6 37.8 31.6 43 38.2"
+    stroke="#7dd3fc"
+    stroke-width="4.4"
+    stroke-linecap="round"
+  />
+  <circle cx="32" cy="33.2" r="3.9" fill="#ffffff" />
+</svg>
