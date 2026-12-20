@@ -47,30 +47,25 @@ import {
   executeValidateR15Poses,
   repairBlockingPoses,
 } from "./engine/pose-tools.js";
+import {
+  autoDirectDirect,
+  DEFAULT_FRONTEND_MODEL,
+  draftPosesDirect,
+  draftPosesOffline,
+  isAllowedModelId,
+  listModelsDirect,
+} from "./engine/gemini-client.js";
 import { generateFbxAscii } from "./engine/fbx-exporter.js";
 
 /* ==========================================================================
    1. Storage Keys, Mood Profiles & Constants
    ========================================================================== */
 
+const API_KEY_STORAGE = "animai_gemini_api_key";
 const MODEL_STORAGE = "animai_gemini_model";
 const THEME_STORAGE = "animai_theme";
 const SESSIONS_STORAGE = "animai_saved_sessions_v1";
-const DEFAULT_MODEL = "gemini-helium";
-const RETIRED_OR_NON_TEXT_RE = /(gemini-1\.5|gemini-2\.0|gemini-pro$|embedding|imagen|veo|omni|lyria|tts|transcribe|live|audio|image|banana|genie|decision|robotics)/i;
-const PAID_ONLY_IDS = new Set([
-  "gemini-4-carbon",
-  "gemini-4-neon",
-  "gemini-4-argon",
-]);
-
-function isAllowedModelId(id) {
-  const clean = String(id || "").trim();
-  if (!clean) return false;
-  if (PAID_ONLY_IDS.has(clean)) return false;
-  if (RETIRED_OR_NON_TEXT_RE.test(clean)) return false;
-  return /^(gemini-|gemma-)/i.test(clean);
-}
+const DEFAULT_MODEL = DEFAULT_FRONTEND_MODEL;
 
 // Moods drive BOTH Gemini pose direction AND distinct real-world physics laws (weight, gravity, aerodynamics & mid-air control)
 const MOOD_PROFILES = {
@@ -304,6 +299,9 @@ const dom = {
   html: document.documentElement,
   brandLink: $("brand-link"),
   btnSidebarToggle: $("btn-sidebar-toggle"),
+  navBtnCompose: $("nav-btn-compose"),
+  navBtnStudio: $("nav-btn-studio"),
+  navBtnSettings: $("nav-btn-settings"),
   sidebar: $("sidebar"),
   sidebarBackdrop: $("sidebar-backdrop"),
   btnThemeToggle: $("btn-theme-toggle"),
@@ -318,13 +316,20 @@ const dom = {
 
   // Welcome
   btnGetStarted: $("btn-get-started"),
+  btnWelcomePoseStudio: $("btn-welcome-pose-studio"),
+  btnWelcomeApiKey: $("btn-welcome-apikey"),
+  showcaseBtns: Array.from(document.querySelectorAll("[data-demo-preset]")),
 
-  // Model Settings
+  // Model & BYOK Settings
   apikeyForm: $("apikey-form"),
+  setupApiKeyInput: $("setup-apikey-input"),
+  btnToggleKeyVis: $("btn-toggle-key-vis"),
   setupModelSelect: $("setup-model-select"),
   btnRefreshModels: $("btn-refresh-models"),
   apikeyError: $("apikey-error"),
   btnSaveApiKey: $("btn-save-apikey"),
+  btnSkipApiKey: $("btn-skip-apikey"),
+  btnClearApiKey: $("btn-clear-apikey"),
 
   // Sidebar
   btnModeCompose: $("btn-mode-compose"),
@@ -356,6 +361,9 @@ const dom = {
   speechStatusText: $("speech-status-text"),
   moodBtns: Array.from(document.querySelectorAll("[data-mood]")),
   moodPhysicsText: $("mood-physics-text"),
+  composeEngineMode: $("compose-engine-mode"),
+  btnComposeConnectKey: $("btn-compose-connect-key"),
+  starterBtns: Array.from(document.querySelectorAll("[data-prompt-template]")),
   composeDuration: $("compose-duration"),
   durationParsed: $("duration-parsed"),
   composeFps: $("compose-fps"),
@@ -537,6 +545,30 @@ const dom = {
    4. Storage Helpers & Theme Management
    ========================================================================== */
 
+function getApiKey() {
+  try {
+    return (localStorage.getItem(API_KEY_STORAGE) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function saveApiKey(key) {
+  const clean = String(key || "").trim();
+  try {
+    if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
+    else localStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  updateKeyBadges();
+}
+
+function clearApiKey() {
+  saveApiKey("");
+  if (dom.setupApiKeyInput) dom.setupApiKeyInput.value = "";
+}
+
 function getModel() {
   try {
     const saved = (localStorage.getItem(MODEL_STORAGE) || DEFAULT_MODEL).trim();
@@ -569,25 +601,19 @@ function ensureModelOption(modelId) {
 }
 
 async function refreshLiveModels() {
+  const candidateKey = (dom.setupApiKeyInput?.value || getApiKey()).trim();
+  if (!candidateKey) {
+    showNotice(dom.apikeyError, "Enter your Gemini API key above first so the browser can query your live model list.", "warn");
+    dom.setupApiKeyInput?.focus();
+    return;
+  }
+
   dom.btnRefreshModels.disabled = true;
   dom.btnRefreshModels.textContent = "Loading…";
   showNotice(dom.apikeyError, "", "");
 
   try {
-    const res = await fetch("/api/gemini/models");
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok || payload.ok === false) {
-      throw new Error(payload.error || `HTTP ${res.status}`);
-    }
-
-    const usable = Array.isArray(payload.models)
-      ? payload.models.filter((m) => m && isAllowedModelId(m.id))
-      : [];
-
-    if (usable.length === 0) {
-      throw new Error("No compatible text models were returned by the server.");
-    }
-
+    const usable = await listModelsDirect(candidateKey);
     const geminiList = usable.filter((m) => m.id.startsWith("gemini-"));
     const gemmaList = usable.filter((m) => m.id.startsWith("gemma-"));
     const current = dom.setupModelSelect.value || getModel();
@@ -612,7 +638,7 @@ async function refreshLiveModels() {
     if (Array.from(dom.setupModelSelect.options).some((o) => o.value === current)) {
       dom.setupModelSelect.value = current;
     }
-    showNotice(dom.apikeyError, `Loaded ${usable.length} live Gemini & Gemma models from the server.`, "ok");
+    showNotice(dom.apikeyError, `Loaded ${usable.length} live Gemini & Gemma models directly in your browser.`, "ok");
   } catch (err) {
     showNotice(dom.apikeyError, `Could not load live models: ${err.message}`, "error");
   } finally {
@@ -666,8 +692,18 @@ function persistSessions() {
 }
 
 function updateKeyBadges() {
+  const hasKey = Boolean(getApiKey());
+  const model = getModel();
   if (dom.sidebarKeyState) {
-    dom.sidebarKeyState.textContent = getModel();
+    dom.sidebarKeyState.textContent = hasKey ? model : "Built-in";
+  }
+  if (dom.composeEngineMode) {
+    dom.composeEngineMode.textContent = hasKey
+      ? `Gemini Direct · ${model}`
+      : "Built-in Engine (No API key)";
+  }
+  if (dom.btnComposeConnectKey) {
+    dom.btnComposeConnectKey.textContent = hasKey ? "Change key & model" : "Configure Gemini Key";
   }
 }
 
@@ -1112,90 +1148,26 @@ async function draftPosesWithGemini({
   existingMarkers,
   onToolStatus,
 }) {
+  const apiKey = getApiKey();
   const model = getModel();
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
 
-  const res = await fetch("/api/gemini/draft-poses", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify({
-      prompt,
-      mood,
-      moodLabel: profile.label,
-      moodHint: profile.promptHint,
-      duration,
-      model,
-      existingPoses: existingPoses || null,
-      existingTargetPoses: existingTargetPoses || null,
-      existingMarkers: existingMarkers?.length ? existingMarkers : null,
-      physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
-      stream: true,
-    }),
+  const result = await draftPosesDirect({
+    apiKey,
+    prompt,
+    moodLabel: profile.label,
+    moodHint: profile.promptHint,
+    duration,
+    model,
+    existingPoses: existingPoses || null,
+    existingTargetPoses: existingTargetPoses || null,
+    existingMarkers: existingMarkers?.length ? existingMarkers : null,
+    physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
+    onToolStatus,
   });
 
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      if (errJson?.error) detail = errJson.error;
-    } catch {
-      // Keep HTTP status message
-    }
-    const err = new Error(detail);
-    err.status = res.status;
-    throw err;
-  }
-
-  let rawText = "";
-  let usedModel = model;
-  let toolCallsUsed = [];
-  const contentType = res.headers.get("content-type") || "";
-
-  if (contentType.includes("text/event-stream") && res.body) {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() || "";
-      for (const block of blocks) {
-        const line = block
-          .split("\n")
-          .find((l) => l.startsWith("data:"));
-        if (!line) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr) continue;
-        const evt = JSON.parse(jsonStr);
-        if (evt.type === "tool" && evt.name && onToolStatus) {
-          onToolStatus(`Using tool: ${String(evt.name).replace(/_/g, " ")}…`);
-        } else if (evt.type === "error") {
-          const err = new Error(evt.error || "Gemini API error.");
-          err.status = evt.status || 500;
-          throw err;
-        } else if (evt.type === "done") {
-          rawText = String(evt.text || "").trim();
-          if (evt.model) usedModel = evt.model;
-          if (Array.isArray(evt.toolCallsUsed)) toolCallsUsed = evt.toolCallsUsed;
-        }
-      }
-    }
-  } else {
-    const payload = await res.json();
-    if (!payload?.ok) {
-      throw new Error(payload?.error || "Empty response from Gemini.");
-    }
-    rawText = String(payload.text || "").trim();
-    if (payload.model) usedModel = payload.model;
-    if (Array.isArray(payload.toolCallsUsed)) toolCallsUsed = payload.toolCallsUsed;
-  }
-
-  if (!rawText) throw new Error("Empty response from Gemini.");
+  const rawText = String(result.rawJsonText || "").trim();
+  if (!rawText) throw new Error("Empty response from choreography engine.");
 
   const stripped = rawText
     .replace(/^```json\s*/i, "")
@@ -1248,10 +1220,11 @@ async function draftPosesWithGemini({
     blockingPoses: repaired.poses,
     targetBlockingPoses,
     markers,
-    model: usedModel,
+    model: result.model || model,
+    offline: Boolean(result.offline),
     poseScore: repaired.score,
     poseFixes: totalFixes,
-    toolCallsUsed,
+    toolCallsUsed: result.toolCallsUsed || [],
   };
 }
 
@@ -1422,26 +1395,16 @@ function syncAutoModeUI() {
 }
 
 async function autoDirectWithGemini(prompt) {
-  const res = await fetch("/api/gemini/auto-direct", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      prompt,
-      model: getModel(),
-    }),
+  const res = await autoDirectDirect({
+    apiKey: getApiKey(),
+    prompt,
+    model: getModel(),
   });
-  let payload = null;
-  try {
-    payload = await res.json();
-  } catch {
-    payload = null;
-  }
-  if (!res.ok || !payload?.ok || !payload?.config) {
-    const err = new Error(payload?.error || `HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
-  }
-  return payload.config;
+  return {
+    ...res.config,
+    model: res.model,
+    offline: Boolean(res.offline),
+  };
 }
 
 function applyAutoDirectConfig(config) {
@@ -1560,13 +1523,14 @@ async function handleGenerate(prompt, mood, duration, isRefine = false, opts = {
     state.lastPoseScore = draft.poseScore ?? null;
     state.lastToolCalls = draft.toolCallsUsed || [];
 
-    // Always run real-world Cascadeur + OpenSim V5 physics on the AI-drafted poses
+    // Always run real-world Cascadeur + OpenSim V5 physics on the drafted poses
     dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} V5 physics @ ${targetFps} FPS…`;
     await new Promise((r) => setTimeout(r, 12));
 
     const toolNote = draft.toolCallsUsed?.length ? ` · ${draft.toolCallsUsed.length} tools` : "";
     const autoNote = autoSummary ? " · Auto" : "";
-    const sourceLabel = `Gemini (${draft.model})${toolNote}${autoNote} + AutoPhysics V5 (${targetFps} FPS)`;
+    const engineTag = draft.offline ? "Built-in Engine" : `Gemini (${draft.model})`;
+    const sourceLabel = `${engineTag}${toolNote}${autoNote} + AutoPhysics V5 (${targetFps} FPS)`;
 
     if (!isRefine && !preserveOverrides) state.physicsOverrides = null;
     runPhysicsSolve({
@@ -1601,7 +1565,7 @@ async function handleGenerate(prompt, mood, duration, isRefine = false, opts = {
     const target = isRefine ? dom.previewNotice : dom.composeStatus;
     showNotice(
       target,
-      `Could not generate poses from Gemini: ${err.message}.`,
+      `Could not generate poses: ${err.message}`,
       "error"
     );
   } finally {
@@ -1720,25 +1684,97 @@ function triggerViewEnter(el) {
   el.classList.add("view-enter");
 }
 
-function syncModeTabs() {
-  const isStudio = state.studioView === "studio";
-  const isCompose = !isStudio;
-  dom.btnModeCompose?.classList.toggle("active", isCompose);
-  dom.btnModeCompose?.setAttribute("aria-selected", String(isCompose));
-  dom.btnModeStudio?.classList.toggle("active", isStudio);
-  dom.btnModeStudio?.setAttribute("aria-selected", String(isStudio));
+const WELCOME_DEMOS = {
+  martial_combo: {
+    name: "Martial_Arts_Spinning_Knee_Slam",
+    mood: "fighting",
+    duration: 3.0,
+    fps: 120,
+    prompt:
+      "A 3-second martial arts fighting game combo. From 0.0s to 0.5s, the character drops into a deep, coiled crouch with arms pulled back for anticipation. From 0.5s to 1.2s, they explode upward into a high-flying spinning knee strike, twisting their torso mid-air at peak apex. From 1.2s to 2.0s, they transition mid-air by raising both clasped fists high above their head and plummeting downward with heavy gravity. From 2.0s to 2.3s, they slam both fists into the ground in a wide-legged landing stance, absorbing the heavy shock with a deep knee bend. From 2.3s to 3.0s, they smoothly recover back into a balanced, ready fighting stance.",
+  },
+  superhero_landing: {
+    name: "Superhero_One_Knee_Impact",
+    mood: "cinematic",
+    duration: 2.2,
+    fps: 120,
+    prompt:
+      "Superhero landing from high altitude: plummet downward from 0.0s to 0.7s, slam down on one knee and one fist into the ground from 0.7s to 1.2s, hold the head rise from 1.2s to 1.6s, and stand tall into a hero stance by 2.2s.",
+  },
+  sword_leap: {
+    name: "Parkour_Vault_Double_Kick",
+    mood: "energetic",
+    duration: 2.4,
+    fps: 60,
+    prompt:
+      "Sprint forward into a parkour vault from 0.0s to 1.0s, transition into a double kick mid-air from 1.0s to 1.7s, land in a forward roll tuck and recover to ready stance by 2.4s.",
+  },
+};
+
+function launchWelcomeDemo(demoKey) {
+  const spec = WELCOME_DEMOS[demoKey] || WELCOME_DEMOS.martial_combo;
+  const profile = MOOD_PROFILES[spec.mood] || MOOD_PROFILES.general;
+  const draft = draftPosesOffline({
+    prompt: spec.prompt,
+    duration: spec.duration,
+    physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
+  });
+  const parsed = JSON.parse(draft.rawJsonText);
+  const sanitized = sanitizeBlockingPoses(parsed.blockingPoses, spec.duration);
+  const repaired = repairBlockingPoses(sanitized, { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics });
+  const markers = sanitizeMarkers(parsed.markers || [], spec.duration);
+
+  state.lastPoseScore = repaired.score;
+  state.lastToolCalls = draft.toolCallsUsed || [];
+  state.mood = spec.mood;
+  state.physicsOverrides = null;
+  state.currentFps = spec.fps;
+  syncFpsControls(spec.fps);
+
+  runPhysicsSolve({
+    name: spec.name,
+    duration: spec.duration,
+    loop: Boolean(parsed.loop),
+    mood: spec.mood,
+    blockingPoses: repaired.poses,
+    markers,
+    source: `Instant 3D Demo · AutoPhysics V5 (${spec.fps} FPS)`,
+    fps: spec.fps,
+  });
+
+  setScreen("studio");
+  renderMoodPhysicsInfo(spec.mood);
+  openPreviewView();
+  showNotice(dom.previewNotice, `Loaded instant physics demo (${repaired.score}/100) — click Edit in Studio to customize poses.`, "ok");
 }
 
-function setScreen(screen) {
+function syncModeTabs() {
+  const isStudioView = state.studioView === "studio";
+  const isComposeOrPreview = !isStudioView;
+  dom.btnModeCompose?.classList.toggle("active", isComposeOrPreview);
+  dom.btnModeCompose?.setAttribute("aria-selected", String(isComposeOrPreview));
+  dom.btnModeStudio?.classList.toggle("active", isStudioView);
+  dom.btnModeStudio?.setAttribute("aria-selected", String(isStudioView));
+
+  const onStudioScreen = state.screen === "studio";
+  dom.navBtnCompose?.classList.toggle("active", onStudioScreen && isComposeOrPreview);
+  dom.navBtnStudio?.classList.toggle("active", onStudioScreen && isStudioView);
+  dom.navBtnSettings?.classList.toggle("active", state.screen === "apikey");
+}
+
+function setScreen(screen, { animate = true } = {}) {
   state.screen = screen;
   dom.screenWelcome.classList.toggle("hidden", screen !== "welcome");
   dom.screenApiKey.classList.toggle("hidden", screen !== "apikey");
   dom.screenStudio.classList.toggle("hidden", screen !== "studio");
   dom.btnSidebarToggle.classList.toggle("hidden", screen !== "studio");
 
-  if (screen === "welcome") triggerViewEnter(dom.screenWelcome);
+  syncModeTabs();
+
+  if (screen === "welcome" && animate) triggerViewEnter(dom.screenWelcome);
   if (screen === "apikey") {
     ensureModelOption(getModel());
+    if (dom.setupApiKeyInput) dom.setupApiKeyInput.value = getApiKey();
     dom.apikeyError.classList.add("hidden");
     updateKeyBadges();
     triggerViewEnter(dom.screenApiKey);
@@ -2457,7 +2493,17 @@ function syncStudioInspector() {
   dom.studioActivePoseLabel.textContent = pose.name || `Pose ${state.studioSelectedPoseIdx + 1}`;
   if (dom.studioPoseName) dom.studioPoseName.value = pose.name || `Pose ${state.studioSelectedPoseIdx + 1}`;
   dom.studioPoseTime.value = String(Number(pose.time || 0).toFixed(2));
-  if (dom.studioPoseEasing) dom.studioPoseEasing.value = pose.easingStyle || "CubicV2";
+  if (dom.studioPoseEasing) {
+    const easing = pose.easingStyle || "CubicV2";
+    const hasOpt = Array.from(dom.studioPoseEasing.options).some((o) => o.value === easing);
+    if (!hasOpt) {
+      const opt = document.createElement("option");
+      opt.value = easing;
+      opt.textContent = easing;
+      dom.studioPoseEasing.appendChild(opt);
+    }
+    dom.studioPoseEasing.value = easing;
+  }
   dom.studioPoseAirborne.checked = Boolean(pose.airborne);
   dom.studioPoseLFoot.checked = !pose.airborne && pose.contacts?.LeftFoot !== false;
   dom.studioPoseRFoot.checked = !pose.airborne && pose.contacts?.RightFoot !== false;
@@ -2934,10 +2980,34 @@ function bindEvents() {
     applyTheme(state.theme === "dark" ? "light" : "dark");
   });
 
-  // Brand click returns to active studio compose or welcome
+  // Brand click returns to Welcome showcase or Compose view
   dom.brandLink.addEventListener("click", (e) => {
     e.preventDefault();
-    if (state.screen === "studio") openComposeView();
+    stopSpeech();
+    if (state.screen === "studio" && state.studioView === "compose") {
+      setScreen("welcome");
+    } else if (state.screen === "studio") {
+      openComposeView();
+    } else {
+      setScreen("welcome");
+    }
+  });
+
+  // Topbar workspace links
+  dom.navBtnCompose?.addEventListener("click", () => {
+    stopSpeech();
+    setScreen("studio");
+    openComposeView();
+  });
+  dom.navBtnStudio?.addEventListener("click", () => {
+    stopSpeech();
+    setScreen("studio");
+    openStudioView();
+  });
+  dom.navBtnSettings?.addEventListener("click", () => {
+    stopSpeech();
+    closeMobileSidebar();
+    setScreen("apikey");
   });
 
   // Mobile sidebar
@@ -2947,22 +3017,50 @@ function bindEvents() {
   });
   dom.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
 
-  // Welcome screen -> Studio directly
+  // Welcome screen -> Studio, Pose Studio, Gemini Key & Instant 3D Demos
   dom.btnGetStarted.addEventListener("click", () => {
     setScreen("studio");
     openComposeView();
   });
+  dom.btnWelcomePoseStudio?.addEventListener("click", () => {
+    setScreen("studio");
+    openStudioView();
+  });
+  dom.btnWelcomeApiKey?.addEventListener("click", () => {
+    setScreen("apikey");
+  });
+  dom.showcaseBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      launchWelcomeDemo(btn.dataset.demoPreset);
+    });
+  });
 
-  // Model settings form
+  // BYOK Gemini API key & Model settings form
   dom.btnRefreshModels.addEventListener("click", refreshLiveModels);
+  dom.btnToggleKeyVis?.addEventListener("click", () => {
+    if (!dom.setupApiKeyInput) return;
+    const isHidden = dom.setupApiKeyInput.type === "password";
+    dom.setupApiKeyInput.type = isHidden ? "text" : "password";
+    dom.btnToggleKeyVis.textContent = isHidden ? "Hide" : "Show";
+  });
+  dom.btnSkipApiKey?.addEventListener("click", () => {
+    setScreen("studio");
+    openComposeView();
+  });
+  dom.btnClearApiKey?.addEventListener("click", () => {
+    clearApiKey();
+    showNotice(dom.apikeyError, "Cleared saved API key. Using Built-in Engine.", "ok");
+  });
 
   dom.apikeyForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    const rawKey = (dom.setupApiKeyInput?.value || "").trim();
     const model = dom.setupModelSelect.value || DEFAULT_MODEL;
+    saveApiKey(rawKey);
     saveModel(model);
     setScreen("studio");
     openComposeView();
-    showToast(`Model set to ${model}`);
+    showToast(rawKey ? `Connected ${model} in browser` : "Saved preferences (Built-in Engine)");
   });
 
   // Sidebar mode switch & actions
@@ -2984,6 +3082,33 @@ function bindEvents() {
   dom.btnManageKey.addEventListener("click", () => {
     closeMobileSidebar();
     setScreen("apikey");
+  });
+
+  dom.btnComposeConnectKey?.addEventListener("click", () => {
+    setScreen("apikey");
+  });
+
+  dom.starterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tpl = btn.dataset.promptTemplate || "";
+      const moodKey = btn.dataset.promptMood || "general";
+      const dur = btn.dataset.promptDur || "2.0s";
+      const fps = Number(btn.dataset.promptFps) || 60;
+      dom.promptTextarea.value = tpl;
+      if (MOOD_PROFILES[moodKey]) {
+        state.mood = moodKey;
+        state.physicsOverrides = null;
+        dom.moodBtns.forEach((b) => b.classList.toggle("active", b.dataset.mood === moodKey));
+        renderMoodPhysicsInfo(moodKey);
+      }
+      if (dom.composeDuration) {
+        dom.composeDuration.value = dur;
+        updateDurationPreview();
+      }
+      syncFpsControls(fps);
+      showNotice(dom.composeStatus, "", "");
+      dom.promptTextarea.focus();
+    });
   });
 
   dom.btnSidebarGuides.addEventListener("click", () => {
@@ -3646,6 +3771,6 @@ bindEvents();
 updateKeyBadges();
 updateDurationPreview();
 renderMoodPhysicsInfo(state.mood);
-setScreen("welcome");
+setScreen("welcome", { animate: false });
 
 requestAnimationFrame(animate);
