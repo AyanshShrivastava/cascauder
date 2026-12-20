@@ -114,10 +114,25 @@ interface PromptCriticModule {
   };
 }
 
+interface ChoreographyPlannerModule {
+  planChoreographyWithBeats: (
+    llmBeats: Array<Record<string, unknown>>,
+    prompt: string,
+    duration?: number
+  ) => {
+    beats: Array<Record<string, unknown>>;
+    autoMarkers: Array<Record<string, unknown>>;
+    rescuedFromPrompt: boolean;
+    promptBeatCount: number;
+    modelBeatCount: number;
+  };
+}
+
 interface LoadedEngineModules {
   poseTools: PoseToolsModule;
   poseLibrary: PoseLibraryModule;
   promptCritic: PromptCriticModule;
+  choreographyPlanner: ChoreographyPlannerModule;
 }
 
 let cachedEngine: LoadedEngineModules | null = null;
@@ -125,12 +140,13 @@ let cachedEngine: LoadedEngineModules | null = null;
 async function loadEngineModules(): Promise<LoadedEngineModules> {
   if (cachedEngine) return cachedEngine;
   const engineDir = resolve(resolveProjectRoot(), "docs", "engine");
-  const [poseTools, poseLibrary, promptCritic] = await Promise.all([
+  const [poseTools, poseLibrary, promptCritic, choreographyPlanner] = await Promise.all([
     import(pathToFileURL(resolve(engineDir, "pose-tools.js")).href) as Promise<PoseToolsModule>,
     import(pathToFileURL(resolve(engineDir, "pose-library.js")).href) as Promise<PoseLibraryModule>,
     import(pathToFileURL(resolve(engineDir, "prompt-critic.js")).href) as Promise<PromptCriticModule>,
+    import(pathToFileURL(resolve(engineDir, "choreography-planner.js")).href) as Promise<ChoreographyPlannerModule>,
   ]);
-  cachedEngine = { poseTools, poseLibrary, promptCritic };
+  cachedEngine = { poseTools, poseLibrary, promptCritic, choreographyPlanner };
   return cachedEngine;
 }
 
@@ -226,8 +242,11 @@ function buildChoreographySystemPrompt(
     "3. EXPRESSIVE ACTION ARCS:",
     "   - For spinning/twisting moves, progress `facingDeg` or `torsoTwistDeg` clearly across takeoff -> apex (e.g., takeoff `facingDeg: 25`, apex `facingDeg: 145, torsoTwistDeg: 45`).",
     "   - For overhead/clasped-fist moves in mid-air, use `preset: \"airborne_overhead_clasp\"` or `armPose: \"overhead_clasped\"` at apex and dive.",
-    "   - For ground fist slams, use `preset: \"ground_fist_slam_wide\"`, `stanceWidth: \"wide\"`, `airborne: false`.",
+    "   - For ground fist slams, use `preset: \"ground_fist_slam_wide\"`, `stanceWidth: \"wide\"`, `airborne: false`. For one-hand superhero landings, use `preset: \"superhero_landing\"`.",
+    "   - For parkour/acrobatics use `parkour_vault`, `dodge_roll_tuck`, `double_kick_air`, `backflip_tuck`, or `frontflip_tuck`.",
+    "   - For expressive/locomotion scenes use `wave_hello`, `bow_respect`, `cast_spell`, `taunt_flex`, `sit_chair`, `kneel_one_knee`, `walk_stride_left`/`walk_stride_right`, or `run_stride_left`/`run_stride_right`.",
     "   - Finish cleanly on a grounded stance matching the prompt (e.g., `ready_fighting_stance` or `neutral`) at the exact end duration.",
+    "   - Use `torsoLeanDeg` POSITIVE when leaning forward (our compiler maps positive torsoLeanDeg to exact R15 negative rx pitch).",
     "4. TWO-CHARACTER PROMPTS: If a second character/opponent/target/enemy is mentioned, ALSO include `targetBeats` on the exact same timeline! Place primary at `offsetXZ: [0, 1.8], facingDeg: 0` and target at `offsetXZ: [0, -2.2], facingDeg: 180`. On teleport-behind beats, set `teleport: true` and place primary right behind target.",
     "5. MARKERS: Include `markers` whenever the prompt mentions summoning a weapon/prop (earth_dagger, dagger, sword, blade, spear, hammer, staff), teleporting, launching, or heavy impact.",
     "",
@@ -324,10 +343,12 @@ function buildSystemPrompt(): string {
     "- Call `validate_r15_poses` on your candidate blocking poses before responding to catch hyperextended knees/elbows or floor clipping.",
     "Author 5 to 9 clean, expressive sparse blocking poses in pure JSON.",
     "Valid joints: LowerTorso, UpperTorso, Head, LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand, LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot.",
-    "Roblox coordinate conventions (character faces -Z at ry = 0):",
-    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward (NEVER positive knee rx); positive elbow rx bends arm forward (NEVER negative elbow rx); positive LowerTorso position[1] lifts hips off floor (jump/launch).",
-    "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips (range x: -10..10, y: -1.5..9, z: -10..10). Facing +Z uses LowerTorso ry: 180.",
-    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, launches, leaps, flips, descents, and mid-air strikes.",
+    "Roblox R15 right-hand-rule coordinate conventions (character faces -Z at ry = 0):",
+    "- rotationDeg: [rx, ry, rz] in degrees.",
+    "- Up-pointing joints (LowerTorso, UpperTorso, Head): NEGATIVE rx leans FORWARD (-Z); POSITIVE rx arches BACK (+Z).",
+    "- Down-pointing joints (UpperArm, LowerArm, UpperLeg, LowerLeg): POSITIVE UpperArm/UpperLeg rx swings FORWARD (-Z) (+155 arm = overhead, +88 leg = knee raised); NEGATIVE UpperArm/UpperLeg rx swings BACK (+Z); NEGATIVE LowerLeg (knee) rx bends backward (NEVER positive knee rx); POSITIVE LowerArm (elbow) rx bends forward (NEVER negative elbow rx).",
+    "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips (range x: -10..10, y: -1.5..9, z: -10..10). Positive y lifts hips off floor (jump/launch). Facing +Z uses LowerTorso ry: 180.",
+    "- Set contacts: { LeftFoot: bool, RightFoot: bool, LeftHand?: bool, RightHand?: bool } and airborne: true during jumps, launches, leaps, flips, descents, and mid-air strikes. Set LeftHand/RightHand: true on ground fist slams so Hand-Ground IK locks fists cleanly onto the floor.",
     "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose) followed by a grounded landing crouch pose. For single-character longer combos (3s+), keep grounded strikes between short realistic jumps (0.5–1.2s airborne).",
     "- TWO-CHARACTER SEQUENCES: Whenever the prompt mentions a second character, target, opponent, enemy, duo, boss, parry, launch, or 'both characters', you MUST include BOTH `blockingPoses` (Character 1 / Attacker) AND `targetBlockingPoses` (Character 2 / Target) synchronized on the EXACT same timeline (0..duration) in shared world space:",
     "  * Position Character 1 around z = +1.8 facing -Z (ry = 0) and Character 2 around z = -2.2 facing +Z (ry = 180) so they clearly face each other at the start.",
@@ -596,7 +617,7 @@ export function createGeminiRouter(): Router {
 
     try {
       const ai = getGeminiClient();
-      const { poseTools, poseLibrary, promptCritic } = await loadEngineModules();
+      const { poseTools, poseLibrary, promptCritic, choreographyPlanner } = await loadEngineModules();
       const isLegacyGemma = /^gemma-3/i.test(model);
       const isRefinement = Boolean(existingPoses);
       const toolCallsUsed: string[] = [];
@@ -612,18 +633,33 @@ export function createGeminiRouter(): Router {
             ? parsed.name.trim().slice(0, 64)
             : "AI_Animation";
         const loop = Boolean(parsed.loop);
-        const markers = Array.isArray(parsed.markers) ? parsed.markers : [];
+        let markers = Array.isArray(parsed.markers) ? [...parsed.markers] : [];
         const pOpts = (physicsOptions || {}) as Record<string, unknown>;
 
         let blockingPoses: Array<Record<string, unknown>> = [];
         let targetBlockingPoses: Array<Record<string, unknown>> | undefined;
         let compiledFromBeats = false;
 
-        if (Array.isArray(parsed.beats) && parsed.beats.length > 0) {
+        if (Array.isArray(parsed.beats)) {
+          let plannedBeats = parsed.beats as Array<Record<string, unknown>>;
+          if (!isRefinement) {
+            toolCallsUsed.push("choreography_planner");
+            sendEvent({ type: "tool", name: "choreography_planner" });
+            const planned = choreographyPlanner.planChoreographyWithBeats(
+              plannedBeats,
+              prompt,
+              duration
+            );
+            plannedBeats = planned.beats;
+            if (markers.length === 0 && planned.autoMarkers.length > 0) {
+              markers = planned.autoMarkers;
+            }
+          }
+
           toolCallsUsed.push("choreography_compiler");
           sendEvent({ type: "tool", name: "choreography_compiler" });
           blockingPoses = poseLibrary.compileChoreographyToBlockingPoses(
-            parsed.beats as Array<Record<string, unknown>>,
+            plannedBeats,
             duration,
             pOpts
           );

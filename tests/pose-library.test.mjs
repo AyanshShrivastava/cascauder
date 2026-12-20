@@ -207,7 +207,7 @@ test("auditAndPolishPosesForPrompt repairs a terrible weak-model martial arts dr
   assert.ok(getJoint(slam, "LeftUpperLeg").rotationDeg[2] <= -24, "wide left leg");
   assert.ok(getJoint(slam, "RightUpperLeg").rotationDeg[2] >= 24, "wide right leg");
   assert.ok(getJoint(slam, "LeftLowerLeg").rotationDeg[0] <= -75, "deep shock-absorbing knees");
-  assert.ok(getJoint(slam, "UpperTorso").rotationDeg[0] >= 38, "forward slam torso pitch");
+  assert.ok(getJoint(slam, "UpperTorso").rotationDeg[0] <= -38, "forward slam torso pitch (-Z)");
   assert.equal(slam.contacts.LeftHand, true);
   assert.equal(slam.contacts.RightHand, true);
 
@@ -278,4 +278,39 @@ test("pose library & critic generalize cleanly to sword combo and backflip promp
   assert.ok(repairBlockingPoses(flipPoses, {}).score >= 95);
   assert.equal(flipPoses[3].airborne, true);
   assert.ok(getJoint(flipPoses[3], "LeftLowerLeg").rotationDeg[0] <= -100, "backflip keeps knees deeply tucked");
+});
+
+test("all POSE_PRESETS and POSE_CATEGORIES compile cleanly with valid joint limits and floor seating", async () => {
+  const { POSE_PRESETS, POSE_LABELS, POSE_CATEGORIES, compileBeatToKeyframe } = await import("../docs/engine/pose-library.js");
+  const { executeGetArchetypeGuide } = await import("../docs/engine/pose-tools.js");
+
+  for (const cat of POSE_CATEGORIES) {
+    assert.ok(cat.presets.length >= 6, `category ${cat.id} should have >= 6 presets`);
+    for (const key of cat.presets) {
+      assert.ok(POSE_PRESETS[key], `missing preset ${key} in POSE_PRESETS`);
+      assert.ok(POSE_LABELS[key], `missing label for ${key} in POSE_LABELS`);
+    }
+  }
+
+  for (const key of Object.keys(POSE_PRESETS)) {
+    const kf = compileBeatToKeyframe({ preset: key, time: 0.5, name: key }, 0, 1.0, { massKg: 72 });
+    assert.ok(getJoint(kf, "LeftLowerLeg").rotationDeg[0] <= 0, `${key}: left knee hyperextended`);
+    assert.ok(getJoint(kf, "RightLowerLeg").rotationDeg[0] <= 0, `${key}: right knee hyperextended`);
+    assert.ok(getJoint(kf, "LeftLowerArm").rotationDeg[0] >= 0, `${key}: left elbow hyperextended`);
+    assert.ok(getJoint(kf, "RightLowerArm").rotationDeg[0] >= 0, `${key}: right elbow hyperextended`);
+    if (!kf.airborne) {
+      const fy = minFootY(kf);
+      assert.ok(fy >= -0.12 && fy <= 0.14, `${key}: grounded footY=${fy.toFixed(3)} out of range`);
+    }
+  }
+
+  // Verify ARCHETYPE_GUIDES follow R15 right-hand-rule FK (-rx = forward lean)
+  for (const archetype of ["jump_slash", "flying_kick", "parkour_vault", "superhero_landing", "sprint_stride"]) {
+    const guide = executeGetArchetypeGuide({ moveType: archetype });
+    assert.ok(guide?.phases?.length >= 3, `${archetype} guide should have phases`);
+    const crouchOrLand = guide.phases.find((k) => /coil|crouch|land|sprint|slam|approach|impact/i.test(k.name));
+    if (Array.isArray(crouchOrLand?.upperTorso)) {
+      assert.ok(crouchOrLand.upperTorso[0] <= 0, `${archetype} ${crouchOrLand.name} upperTorso[0] should be <= 0 (forward lean), got ${crouchOrLand.upperTorso[0]}`);
+    }
+  }
 });

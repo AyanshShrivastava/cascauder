@@ -24,15 +24,25 @@ import {
 } from "./engine/r15-rig.js";
 import {
   eulerDegToQuat,
+  quatToEulerDeg,
   R15_PART_NAMES,
   samplePoseFast,
   wrapTimestamp,
 } from "./engine/easing.js";
 import {
+  computeR15Kinematics,
   DEFAULT_PHYSICS_OPTIONS,
   solvePhysicsAnimation,
   solveTwoCharacterPhysicsAnimation,
 } from "./engine/physics-solver.js";
+import {
+  ARM_SUBPOSES,
+  compileBeatToKeyframe,
+  LEG_SUBPOSES,
+  POSE_CATEGORIES,
+  POSE_LABELS,
+  POSE_PRESETS,
+} from "./engine/pose-library.js";
 import {
   executeValidateR15Poses,
   repairBlockingPoses,
@@ -242,13 +252,27 @@ const state = {
   viewMode: "physics", // physics | raw
   savedForCurrent: false,
 
-  // Pose Studio blocking data
+  // Pose Studio blocking & live AutoSolve data
   studioPoses: [
     makeNeutralStudioPose(0, "Pose 1"),
     makeNeutralStudioPose(1.2, "Pose 2"),
   ],
   studioSelectedPoseIdx: 0,
   studioSelectedJoint: "LowerTorso",
+  studioPlaying: false,
+  studioLoop: true,
+  studioSpeed: 1.0,
+  studioLastNonSlowSpeed: 1.0,
+  studioTime: 0,
+  studioAutoSolve: true,
+  studioViewMode: "solved", // solved | raw
+  studioSolvedAnim: null,
+  studioRawAnim: null,
+  studioPhysicsReport: null,
+  studioUndoStack: [],
+  studioRedoStack: [],
+  studioCopiedPose: null,
+  studioPresetCategory: "combat",
 
   // Saved sessions in localStorage
   savedSessions: loadSessions(),
@@ -257,6 +281,7 @@ const state = {
   playing: true,
   loop: true,
   speed: 1.0,
+  lastNonSlowSpeed: 1.0,
   currentTime: 0,
   cameraPreset: "three_quarter",
   showGuides: true,
@@ -358,13 +383,18 @@ const dom = {
   solvingLabel: $("solving-label"),
 
   // Transport
+  btnStepPrev: $("btn-step-prev"),
   btnPlayPause: $("btn-play-pause"),
+  btnStepNext: $("btn-step-next"),
   iconPause: $("icon-pause"),
   iconPlay: $("icon-play"),
   playLabel: $("play-label"),
   btnLoop: $("btn-loop"),
   timeNow: $("time-now"),
   timeMax: $("time-max"),
+  frameReadout: $("frame-readout"),
+  btnSlowmo: $("btn-slowmo"),
+  speedSegBtns: Array.from(document.querySelectorAll(".speed-seg-btn")),
   btnModeToggle: $("btn-mode-toggle"),
   viewModeLabel: $("view-mode-label"),
   speedSelect: $("speed-select"),
@@ -410,27 +440,60 @@ const dom = {
   btnApReset: $("btn-ap-reset"),
   btnApResolve: $("btn-ap-resolve"),
 
-  // Pose Studio Mode
+  // Live Pose Studio Mode
   studioAnimName: $("studio-anim-name"),
   studioPoseCount: $("studio-pose-count"),
   studioDurationMeta: $("studio-duration-meta"),
   studioScoreMeta: $("studio-score-meta"),
+  studioAutosolveStatus: $("studio-autosolve-status"),
   studioFps: $("studio-fps"),
   studioFpsCustom: $("studio-fps-custom"),
+  btnStudioUndo: $("btn-studio-undo"),
+  btnStudioRedo: $("btn-studio-redo"),
+  btnStudioAiEnhance: $("btn-studio-ai-enhance"),
   btnStudioValidate: $("btn-studio-validate"),
+  btnStudioExportFbx: $("btn-studio-export-fbx"),
   btnStudioSolve: $("btn-studio-solve"),
   studioViewport: $("studio-viewport"),
+  btnStudioPrev: $("btn-studio-prev"),
+  btnStudioPlay: $("btn-studio-play"),
+  studioIconPause: $("studio-icon-pause"),
+  studioIconPlay: $("studio-icon-play"),
+  studioPlayLabel: $("studio-play-label"),
+  btnStudioNext: $("btn-studio-next"),
+  btnStudioLoop: $("btn-studio-loop"),
+  studioTimeNow: $("studio-time-now"),
+  studioTimeMax: $("studio-time-max"),
+  studioFrameReadout: $("studio-frame-readout"),
+  btnStudioSlowmo: $("btn-studio-slowmo"),
+  studioSpeed: $("studio-speed"),
+  studioAutosolve: $("studio-autosolve"),
+  btnStudioViewMode: $("btn-studio-view-mode"),
+  studioViewModeLabel: $("studio-view-mode-label"),
+  btnStudioGuides: $("btn-studio-guides"),
+  studioScrubber: $("studio-scrubber"),
+  studioScrubberMarkers: $("studio-scrubber-markers"),
   btnStudioAddPose: $("btn-studio-add-pose"),
   btnStudioDupPose: $("btn-studio-dup-pose"),
+  btnStudioCopyPose: $("btn-studio-copy-pose"),
+  btnStudioPastePose: $("btn-studio-paste-pose"),
   btnStudioDelPose: $("btn-studio-del-pose"),
   studioPoseList: $("studio-pose-list"),
+  studioPresetTabs: $("studio-preset-tabs"),
+  studioPresetGrid: $("studio-preset-grid"),
+  studioArmOverride: $("studio-arm-override"),
+  studioLegOverride: $("studio-leg-override"),
   studioNotice: $("studio-notice"),
   studioActivePoseLabel: $("studio-active-pose-label"),
+  studioPoseName: $("studio-pose-name"),
   studioPoseTime: $("studio-pose-time"),
+  studioPoseEasing: $("studio-pose-easing"),
   studioMood: $("studio-mood"),
   studioPoseAirborne: $("studio-pose-airborne"),
   studioPoseLFoot: $("studio-pose-lfoot"),
   studioPoseRFoot: $("studio-pose-rfoot"),
+  studioPoseLHand: $("studio-pose-lhand"),
+  studioPoseRHand: $("studio-pose-rhand"),
   studioJointSelect: $("studio-joint-select"),
   studioRx: $("studio-rx"),
   studioRxVal: $("studio-rx-val"),
@@ -445,6 +508,8 @@ const dom = {
   studioPyVal: $("studio-py-val"),
   studioPz: $("studio-pz"),
   studioPzVal: $("studio-pz-val"),
+  btnStudioGround: $("btn-studio-ground"),
+  btnStudioSmartFix: $("btn-studio-smart-fix"),
   btnStudioMirror: $("btn-studio-mirror"),
   btnStudioResetJoint: $("btn-studio-reset-joint"),
   btnStudioResetPose: $("btn-studio-reset-pose"),
@@ -685,6 +750,34 @@ function ensureThreeScene() {
   const resizeObserver = new ResizeObserver(() => resizeThreeViewport());
   resizeObserver.observe(dom.threeViewport);
   if (dom.studioViewport) resizeObserver.observe(dom.studioViewport);
+
+  // Direct 3D limb picking inside Live Pose Studio (ignore orbit drags > 5px)
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let downX = 0;
+  let downY = 0;
+  renderer.domElement.addEventListener("pointerdown", (ev) => {
+    downX = ev.clientX;
+    downY = ev.clientY;
+  });
+  renderer.domElement.addEventListener("pointerup", (ev) => {
+    if (state.studioView !== "studio" || !rig?.pickableMeshes?.length) return;
+    if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(rig.pickableMeshes, false);
+    const hitJoint = hits.find((h) => h.object?.userData?.jointName)?.object?.userData?.jointName;
+    if (hitJoint && R15_PART_NAMES.includes(hitJoint)) {
+      state.studioSelectedJoint = hitJoint;
+      if (dom.studioJointSelect) dom.studioJointSelect.value = hitJoint;
+      rig.setHighlightedJoint?.(hitJoint);
+      syncStudioInspector();
+      showToast(`Selected ${hitJoint}`);
+    }
+  });
 }
 
 function clearSummonedProps() {
@@ -842,12 +935,22 @@ function sanitizeBlockingPoses(rawPoses, duration) {
                     clampNum(p.position[2], -10, 10),
                   ]
                 : undefined;
+              const easingStyle = typeof p.easingStyle === "string" && p.easingStyle.trim()
+                ? p.easingStyle.trim()
+                : typeof kf?.easingStyle === "string" && kf.easingStyle.trim()
+                  ? kf.easingStyle.trim()
+                  : "CubicV2";
+              const easingDirection = typeof p.easingDirection === "string" && p.easingDirection.trim()
+                ? p.easingDirection.trim()
+                : typeof kf?.easingDirection === "string" && kf.easingDirection.trim()
+                  ? kf.easingDirection.trim()
+                  : "InOut";
               return {
                 joint: p.joint,
                 rotationDeg: rot,
                 ...(pos ? { position: pos } : {}),
-                easingStyle: "CubicV2",
-                easingDirection: "InOut",
+                easingStyle,
+                easingDirection,
               };
             })
         : [];
@@ -856,6 +959,8 @@ function sanitizeBlockingPoses(rawPoses, duration) {
       if (kf?.contacts && typeof kf.contacts === "object") {
         if (typeof kf.contacts.LeftFoot === "boolean") contacts.LeftFoot = kf.contacts.LeftFoot;
         if (typeof kf.contacts.RightFoot === "boolean") contacts.RightFoot = kf.contacts.RightFoot;
+        if (typeof kf.contacts.LeftHand === "boolean") contacts.LeftHand = kf.contacts.LeftHand;
+        if (typeof kf.contacts.RightHand === "boolean") contacts.RightHand = kf.contacts.RightHand;
       }
 
       return {
@@ -1654,6 +1759,8 @@ function setScreen(screen) {
 
 function openComposeView() {
   state.studioView = "compose";
+  state.studioPlaying = false;
+  rig?.setHighlightedJoint?.(null);
   dom.viewCompose.classList.remove("hidden");
   dom.viewPreview.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
@@ -1666,6 +1773,8 @@ function openComposeView() {
 
 function openPreviewView() {
   state.studioView = "preview";
+  state.studioPlaying = false;
+  rig?.setHighlightedJoint?.(null);
   dom.viewCompose.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
   dom.viewPreview.classList.remove("hidden");
@@ -1678,43 +1787,60 @@ function openPreviewView() {
   closeMobileSidebar();
 }
 
+function cloneStudioPosesList(list) {
+  return (list || []).map((kf, idx) => ({
+    time: Math.round(Number(kf.time || 0) * 100) / 100,
+    name: kf.name || `Pose ${idx + 1}`,
+    airborne: Boolean(kf.airborne),
+    easingStyle: kf.easingStyle || kf.poses?.[0]?.easingStyle || "CubicV2",
+    easingDirection: kf.easingDirection || kf.poses?.[0]?.easingDirection || "InOut",
+    contacts: {
+      LeftFoot: kf.contacts?.LeftFoot !== false && !kf.airborne,
+      RightFoot: kf.contacts?.RightFoot !== false && !kf.airborne,
+      LeftHand: Boolean(kf.contacts?.LeftHand),
+      RightHand: Boolean(kf.contacts?.RightHand),
+    },
+    poses: R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
+      const found = (kf.poses || []).find((p) => p.joint === joint);
+      return {
+        joint,
+        position: found?.position ? [...found.position] : [0, 0, 0],
+        rotationDeg: found?.rotationDeg ? [...found.rotationDeg] : [0, 0, 0],
+      };
+    }),
+  }));
+}
+
 function openStudioView(posesToLoad = null) {
   state.studioView = "studio";
   if (Array.isArray(posesToLoad) && posesToLoad.length >= 2) {
-    state.studioPoses = posesToLoad.map((kf, idx) => ({
-      time: Math.round(Number(kf.time || 0) * 100) / 100,
-      name: kf.name || `Pose ${idx + 1}`,
-      airborne: Boolean(kf.airborne),
-      contacts: {
-        LeftFoot: kf.contacts?.LeftFoot !== false && !kf.airborne,
-        RightFoot: kf.contacts?.RightFoot !== false && !kf.airborne,
-      },
-      poses: R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
-        const found = (kf.poses || []).find((p) => p.joint === joint);
-        return {
-          joint,
-          position: found?.position ? [...found.position] : [0, 0, 0],
-          rotationDeg: found?.rotationDeg ? [...found.rotationDeg] : [0, 0, 0],
-        };
-      }),
-    }));
+    state.studioPoses = cloneStudioPosesList(posesToLoad);
     state.studioSelectedPoseIdx = 0;
+    state.studioUndoStack = [];
+    state.studioRedoStack = [];
+    state.studioTime = 0;
   }
+  state.studioPlaying = false;
   if (dom.studioMood) dom.studioMood.value = state.mood;
+  if (dom.studioAutosolve) dom.studioAutosolve.checked = state.studioAutoSolve;
   syncFpsControls(state.currentFps);
+  initStudioPresetPalette();
   dom.viewCompose.classList.add("hidden");
   dom.viewPreview.classList.add("hidden");
   dom.viewStudio?.classList.remove("hidden");
   ensureThreeScene();
   mountCanvasIn(dom.studioViewport);
   if (targetRig) targetRig.root.visible = false;
-  physicsOverlay?.setVisible(false);
   targetPhysicsOverlay?.setVisible(false);
   eventBurstFX?.hideAll();
   applyCameraPreset(camera, controls, state.cameraPreset);
+  rig?.setHighlightedJoint?.(state.studioSelectedJoint);
   syncModeTabs();
+  syncStudioUndoRedoUI();
   renderStudioPoseList();
   syncStudioInspector();
+  scheduleStudioAutoSolve(true);
+  updateStudioTransportUI();
   applySelectedStudioPoseToRig();
   triggerViewEnter(dom.viewStudio);
   closeMobileSidebar();
@@ -1856,6 +1982,24 @@ function syncPreviewUI() {
 }
 
 let lastTimeLabel = "";
+function setPlaybackSpeed(newSpeed) {
+  const spd = Math.max(0.1, Math.min(2.0, Number(newSpeed) || 1.0));
+  if (spd > 0.5) state.lastNonSlowSpeed = spd;
+  state.speed = spd;
+  if (dom.speedSelect) {
+    const valStr = spd === 1 ? "1" : spd === 2 ? "2" : String(spd);
+    dom.speedSelect.value = valStr;
+  }
+  dom.speedSegBtns?.forEach((btn) => {
+    btn.classList.toggle("active", Math.abs(Number(btn.dataset.speed) - spd) < 0.01);
+  });
+  const isSlow = spd <= 0.5;
+  if (dom.btnSlowmo) {
+    dom.btnSlowmo.setAttribute("aria-pressed", String(isSlow));
+    dom.btnSlowmo.textContent = isSlow ? `Slow-Mo ${spd}×` : "Slow-Mo";
+  }
+}
+
 function updateTransportUI() {
   const anim = getActiveAnimation();
   if (!anim) return;
@@ -1864,12 +2008,26 @@ function updateTransportUI() {
     lastTimeLabel = label;
     dom.timeNow.textContent = label;
   }
+  if (dom.frameReadout) {
+    const fps = Math.max(12, state.physicsReport?.fps || state.currentFps || 60);
+    const totalF = Math.max(1, anim.keyframes?.length || Math.round(anim.duration * fps) + 1);
+    const curF = Math.min(totalF, Math.max(1, Math.floor(state.currentTime * fps) + 1));
+    dom.frameReadout.textContent = `F${curF}/${totalF}`;
+  }
   dom.scrubber.value = String(Math.max(0, Math.min(anim.duration, state.currentTime)));
   dom.playLabel.textContent = state.playing ? "Pause" : "Play";
   dom.iconPause.classList.toggle("hidden", !state.playing);
   dom.iconPlay.classList.toggle("hidden", state.playing);
   dom.btnLoop.classList.toggle("active-icon", state.loop);
   dom.btnLoop.setAttribute("aria-pressed", String(state.loop));
+  const isSlow = state.speed <= 0.5;
+  if (dom.btnSlowmo) {
+    dom.btnSlowmo.setAttribute("aria-pressed", String(isSlow));
+    dom.btnSlowmo.textContent = isSlow ? `Slow-Mo ${state.speed}×` : "Slow-Mo";
+  }
+  dom.speedSegBtns?.forEach((btn) => {
+    btn.classList.toggle("active", Math.abs(Number(btn.dataset.speed) - state.speed) < 0.01);
+  });
 }
 
 function renderSidebar() {
@@ -1955,8 +2113,17 @@ function closeMobileSidebar() {
    ========================================================================== */
 
 /* ==========================================================================
-   8b. Interactive Pose Studio Controller (Keyframe Blocking -> AutoPhysics)
+   8b. Live Interactive Pose Studio (Playback + Slow-Mo + AutoSolve + Presets)
    ========================================================================== */
+
+let studioAutoSolveTimer = null;
+let studioPresetPaletteReady = false;
+
+function formatSubposeLabel(key) {
+  return String(key || "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 function getSelectedStudioPose() {
   if (!state.studioPoses.length) state.studioPoses.push(makeNeutralStudioPose(0, "Pose 1"));
@@ -1978,6 +2145,287 @@ function getStudioDuration() {
   return Math.max(0.25, Math.min(10, Math.round(maxT * 100) / 100));
 }
 
+function getActiveStudioAnimation() {
+  if (state.studioViewMode === "raw" && state.studioRawAnim) return state.studioRawAnim;
+  return state.studioSolvedAnim || state.studioRawAnim;
+}
+
+function syncStudioUndoRedoUI() {
+  if (dom.btnStudioUndo) dom.btnStudioUndo.disabled = state.studioUndoStack.length === 0;
+  if (dom.btnStudioRedo) dom.btnStudioRedo.disabled = state.studioRedoStack.length === 0;
+  if (dom.btnStudioPastePose) dom.btnStudioPastePose.disabled = !state.studioCopiedPose;
+}
+
+function pushStudioUndo() {
+  const snapshot = {
+    poses: cloneStudioPosesList(state.studioPoses),
+    selectedIdx: state.studioSelectedPoseIdx,
+  };
+  state.studioUndoStack.push(snapshot);
+  if (state.studioUndoStack.length > 30) state.studioUndoStack.shift();
+  state.studioRedoStack = [];
+  syncStudioUndoRedoUI();
+}
+
+function undoStudio() {
+  if (!state.studioUndoStack.length) return;
+  state.studioRedoStack.push({
+    poses: cloneStudioPosesList(state.studioPoses),
+    selectedIdx: state.studioSelectedPoseIdx,
+  });
+  const prev = state.studioUndoStack.pop();
+  state.studioPoses = prev.poses;
+  state.studioSelectedPoseIdx = Math.max(0, Math.min(state.studioPoses.length - 1, prev.selectedIdx));
+  syncStudioUndoRedoUI();
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast("Undid pose edit");
+}
+
+function redoStudio() {
+  if (!state.studioRedoStack.length) return;
+  state.studioUndoStack.push({
+    poses: cloneStudioPosesList(state.studioPoses),
+    selectedIdx: state.studioSelectedPoseIdx,
+  });
+  const next = state.studioRedoStack.pop();
+  state.studioPoses = next.poses;
+  state.studioSelectedPoseIdx = Math.max(0, Math.min(state.studioPoses.length - 1, next.selectedIdx));
+  syncStudioUndoRedoUI();
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast("Redid pose edit");
+}
+
+function setStudioPlaybackSpeed(newSpeed) {
+  const spd = Math.max(0.1, Math.min(2.0, Number(newSpeed) || 1.0));
+  if (spd > 0.5) state.studioLastNonSlowSpeed = spd;
+  state.studioSpeed = spd;
+  if (dom.studioSpeed) {
+    dom.studioSpeed.value = spd === 1 ? "1" : spd === 2 ? "2" : String(spd);
+  }
+  const isSlow = spd <= 0.5;
+  if (dom.btnStudioSlowmo) {
+    dom.btnStudioSlowmo.setAttribute("aria-pressed", String(isSlow));
+    dom.btnStudioSlowmo.textContent = isSlow ? `Slow-Mo ${spd}×` : "Slow-Mo";
+  }
+}
+
+function updateStudioTransportUI() {
+  const anim = getActiveStudioAnimation();
+  const duration = anim?.duration || getStudioDuration();
+  if (dom.studioTimeMax) dom.studioTimeMax.textContent = duration.toFixed(2);
+  if (dom.studioTimeNow) dom.studioTimeNow.textContent = state.studioTime.toFixed(2);
+  if (dom.studioScrubber) {
+    dom.studioScrubber.max = String(duration);
+    dom.studioScrubber.value = String(Math.max(0, Math.min(duration, state.studioTime)));
+  }
+  if (dom.studioFrameReadout) {
+    const fps = Math.max(12, state.studioPhysicsReport?.fps || state.currentFps || 60);
+    const totalF = Math.max(1, anim?.keyframes?.length || Math.round(duration * fps) + 1);
+    const curF = Math.min(totalF, Math.max(1, Math.floor(state.studioTime * fps) + 1));
+    dom.studioFrameReadout.textContent = `F${curF}/${totalF}`;
+  }
+  if (dom.studioPlayLabel) dom.studioPlayLabel.textContent = state.studioPlaying ? "Pause" : "Play";
+  dom.studioIconPause?.classList.toggle("hidden", !state.studioPlaying);
+  dom.studioIconPlay?.classList.toggle("hidden", state.studioPlaying);
+  dom.btnStudioLoop?.classList.toggle("active-icon", state.studioLoop);
+  dom.btnStudioLoop?.setAttribute("aria-pressed", String(state.studioLoop));
+  if (dom.studioViewModeLabel) {
+    dom.studioViewModeLabel.textContent = state.studioViewMode === "raw" ? "Raw" : "Solved";
+  }
+  if (dom.btnStudioGuides) {
+    dom.btnStudioGuides.setAttribute("aria-pressed", String(state.showGuides));
+    dom.btnStudioGuides.textContent = state.showGuides ? "Guides On" : "Guides";
+  }
+  if (dom.studioScrubberMarkers) {
+    dom.studioScrubberMarkers.innerHTML = state.studioPoses
+      .map((kf) => {
+        const pct = Math.max(0, Math.min(100, ((Number(kf.time) || 0) / Math.max(0.01, duration)) * 100));
+        return `<span class="kf-dot" style="left:${pct.toFixed(2)}%" title="${escapeHtml(kf.name || "Pose")} (${Number(kf.time || 0).toFixed(2)}s)"></span>`;
+      })
+      .join("");
+  }
+}
+
+function runStudioAutoSolveNow() {
+  if (state.studioPoses.length < 2) return;
+  const moodKey = dom.studioMood?.value || state.mood;
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const fps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+  const duration = getStudioDuration();
+  const sorted = [...state.studioPoses].sort((a, b) => a.time - b.time);
+
+  try {
+    const sanitized = sanitizeBlockingPoses(sorted, duration);
+    const mergedPhysics = {
+      ...DEFAULT_PHYSICS_OPTIONS,
+      ...profile.physics,
+      ...(state.physicsOverrides || {}),
+    };
+    const repaired = repairBlockingPoses(sanitized, mergedPhysics);
+    const result = solvePhysicsAnimation({
+      name: dom.studioAnimName?.value?.trim() || "Custom Studio Motion",
+      duration,
+      loop: state.studioLoop,
+      priority: moodKey === "stealth" ? "Movement" : "Action",
+      source: `Pose Studio + AutoPhysics V5 (${fps} FPS)`,
+      fps,
+      bakeMode: "dense",
+      blockingPoses: repaired.poses,
+      physics: mergedPhysics,
+    });
+    state.studioSolvedAnim = result.solvedAnimation;
+    state.studioRawAnim = result.rawAnimation;
+    state.studioPhysicsReport = result.physicsReport;
+    state.lastPoseScore = repaired.score;
+    if (dom.studioScoreMeta) dom.studioScoreMeta.textContent = `Score: ${repaired.score}/100`;
+    if (dom.studioAutosolveStatus) {
+      dom.studioAutosolveStatus.textContent = `AutoSolve · ${result.solvedAnimation.keyframes.length}f @ ${fps} FPS`;
+    }
+    if (state.studioTime > duration) state.studioTime = duration;
+    updateStudioTransportUI();
+  } catch (err) {
+    if (dom.studioAutosolveStatus) dom.studioAutosolveStatus.textContent = "AutoSolve paused";
+    console.warn("Studio AutoSolve error:", err);
+  }
+}
+
+function scheduleStudioAutoSolve(immediate = false) {
+  if (!state.studioAutoSolve && !immediate) {
+    if (dom.studioAutosolveStatus) dom.studioAutosolveStatus.textContent = "AutoSolve Off";
+    return;
+  }
+  clearTimeout(studioAutoSolveTimer);
+  if (immediate) {
+    runStudioAutoSolveNow();
+    return;
+  }
+  if (dom.studioAutosolveStatus) dom.studioAutosolveStatus.textContent = "Solving…";
+  studioAutoSolveTimer = setTimeout(() => {
+    runStudioAutoSolveNow();
+  }, 140);
+}
+
+function initStudioPresetPalette() {
+  if (studioPresetPaletteReady) return;
+  studioPresetPaletteReady = true;
+
+  if (dom.studioArmOverride) {
+    dom.studioArmOverride.innerHTML =
+      `<option value="">Keep preset arms…</option>` +
+      Object.keys(ARM_SUBPOSES)
+        .map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(formatSubposeLabel(k))}</option>`)
+        .join("");
+  }
+  if (dom.studioLegOverride) {
+    dom.studioLegOverride.innerHTML =
+      `<option value="">Keep preset legs…</option>` +
+      Object.keys(LEG_SUBPOSES)
+        .map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(formatSubposeLabel(k))}</option>`)
+        .join("");
+  }
+  renderStudioPresetPalette();
+}
+
+function renderStudioPresetPalette() {
+  if (!dom.studioPresetTabs || !dom.studioPresetGrid) return;
+  dom.studioPresetTabs.innerHTML = POSE_CATEGORIES.map((cat) => {
+    const active = cat.id === state.studioPresetCategory ? " active" : "";
+    return `<button type="button" class="preset-tab${active}" role="tab" aria-selected="${cat.id === state.studioPresetCategory}" data-preset-cat="${escapeHtml(cat.id)}">${escapeHtml(cat.label)}</button>`;
+  }).join("");
+
+  const activeCat = POSE_CATEGORIES.find((c) => c.id === state.studioPresetCategory) || POSE_CATEGORIES[0];
+  dom.studioPresetGrid.innerHTML = activeCat.presets
+    .filter((key) => Boolean(POSE_PRESETS[key]))
+    .map((key) => {
+      const p = POSE_PRESETS[key];
+      const airCls = p.airborne ? " airborne" : "";
+      const label = POSE_LABELS[key] || formatSubposeLabel(key);
+      return `<button type="button" class="preset-chip${airCls}" data-stamp-preset="${escapeHtml(key)}" title="Stamp ${escapeHtml(label)}${p.airborne ? " (Airborne)" : ""}">${escapeHtml(label)}</button>`;
+    })
+    .join("");
+}
+
+function stampStudioPreset(presetKey) {
+  if (!POSE_PRESETS[presetKey]) return;
+  pushStudioUndo();
+  const pose = getSelectedStudioPose();
+  const duration = Math.max(getStudioDuration(), pose.time || 0, 1.0);
+  const moodKey = dom.studioMood?.value || state.mood;
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const compiled = compileBeatToKeyframe(
+    {
+      preset: presetKey,
+      time: pose.time,
+      name: POSE_LABELS[presetKey] || formatSubposeLabel(presetKey),
+      armPose: dom.studioArmOverride?.value || undefined,
+      legPose: dom.studioLegOverride?.value || undefined,
+    },
+    state.studioSelectedPoseIdx,
+    duration,
+    { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics }
+  );
+  pose.name = POSE_LABELS[presetKey] || formatSubposeLabel(presetKey);
+  pose.airborne = Boolean(compiled.airborne);
+  pose.contacts = {
+    LeftFoot: Boolean(compiled.contacts?.LeftFoot),
+    RightFoot: Boolean(compiled.contacts?.RightFoot),
+    LeftHand: Boolean(compiled.contacts?.LeftHand),
+    RightHand: Boolean(compiled.contacts?.RightHand),
+  };
+  pose.poses = R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
+    const found = (compiled.poses || []).find((p) => p.joint === joint);
+    return {
+      joint,
+      position: found?.position ? [...found.position] : [0, 0, 0],
+      rotationDeg: found?.rotationDeg ? [...found.rotationDeg] : [0, 0, 0],
+    };
+  });
+  state.studioPlaying = false;
+  state.studioTime = Number(pose.time) || 0;
+  renderStudioPoseList();
+  syncStudioInspector();
+  updateStudioTransportUI();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast(`Stamped ${pose.name}`);
+}
+
+function applyStudioArmOverride(armKey) {
+  if (!armKey || !ARM_SUBPOSES[armKey]) return;
+  pushStudioUndo();
+  const pose = getSelectedStudioPose();
+  for (const [jName, rot] of Object.entries(ARM_SUBPOSES[armKey])) {
+    const entry = getJointEntry(pose, jName);
+    entry.rotationDeg = [...rot];
+  }
+  state.studioPlaying = false;
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast(`Applied ${formatSubposeLabel(armKey)} arms`);
+}
+
+function applyStudioLegOverride(legKey) {
+  if (!legKey || !LEG_SUBPOSES[legKey]) return;
+  pushStudioUndo();
+  const pose = getSelectedStudioPose();
+  for (const [jName, rot] of Object.entries(LEG_SUBPOSES[legKey])) {
+    const entry = getJointEntry(pose, jName);
+    entry.rotationDeg = [...rot];
+  }
+  state.studioPlaying = false;
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast(`Applied ${formatSubposeLabel(legKey)} legs`);
+}
+
 function renderStudioPoseList() {
   if (!dom.studioPoseList) return;
   dom.studioPoseCount.textContent = `${state.studioPoses.length} poses`;
@@ -1985,7 +2433,11 @@ function renderStudioPoseList() {
   dom.studioPoseList.innerHTML = state.studioPoses
     .map((p, idx) => {
       const active = idx === state.studioSelectedPoseIdx ? " active" : "";
-      const tag = p.airborne ? `<span class="pose-air-tag">Airborne</span>` : `<span>Grounded</span>`;
+      const tag = p.airborne
+        ? `<span class="pose-air-tag">Air</span>`
+        : p.contacts?.LeftHand || p.contacts?.RightHand
+          ? `<span>Hand IK</span>`
+          : `<span>Ground</span>`;
       return `
         <button type="button" class="pose-card${active}" data-studio-pose="${idx}" role="option" aria-selected="${idx === state.studioSelectedPoseIdx}">
           <strong>${escapeHtml(p.name || `Pose ${idx + 1}`)}</strong>
@@ -2003,10 +2455,14 @@ function syncStudioInspector() {
   const entry = getJointEntry(pose, jointName);
 
   dom.studioActivePoseLabel.textContent = pose.name || `Pose ${state.studioSelectedPoseIdx + 1}`;
+  if (dom.studioPoseName) dom.studioPoseName.value = pose.name || `Pose ${state.studioSelectedPoseIdx + 1}`;
   dom.studioPoseTime.value = String(Number(pose.time || 0).toFixed(2));
+  if (dom.studioPoseEasing) dom.studioPoseEasing.value = pose.easingStyle || "CubicV2";
   dom.studioPoseAirborne.checked = Boolean(pose.airborne);
   dom.studioPoseLFoot.checked = !pose.airborne && pose.contacts?.LeftFoot !== false;
   dom.studioPoseRFoot.checked = !pose.airborne && pose.contacts?.RightFoot !== false;
+  if (dom.studioPoseLHand) dom.studioPoseLHand.checked = Boolean(pose.contacts?.LeftHand);
+  if (dom.studioPoseRHand) dom.studioPoseRHand.checked = Boolean(pose.contacts?.RightHand);
 
   const [rx, ry, rz] = entry.rotationDeg || [0, 0, 0];
   dom.studioRx.value = String(Math.round(rx));
@@ -2045,9 +2501,12 @@ function applySelectedStudioPoseToRig() {
     };
   }
   rig.applySampledPose({ joints, wrappedTime: pose.time || 0 });
+  rig.setHighlightedJoint?.(state.studioSelectedJoint);
 }
 
 function mutateSelectedJoint(field, value) {
+  state.studioPlaying = false;
+  updateStudioTransportUI();
   const pose = getSelectedStudioPose();
   const entry = getJointEntry(pose, state.studioSelectedJoint);
   const num = Number(value) || 0;
@@ -2071,50 +2530,106 @@ function mutateSelectedJoint(field, value) {
     dom.studioPzVal.textContent = num.toFixed(2);
   }
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
 }
 
-function addStudioPose() {
+function addStudioPoseAtPlayhead() {
+  pushStudioUndo();
+  const anim = getActiveStudioAnimation();
   const last = state.studioPoses[state.studioPoses.length - 1];
-  const nextTime = Math.min(10, Math.round(((last?.time || 0) + 0.4) * 100) / 100);
-  const clone = last
-    ? {
-        time: nextTime,
-        name: `Pose ${state.studioPoses.length + 1}`,
-        airborne: Boolean(last.airborne),
-        contacts: { ...(last.contacts || { LeftFoot: true, RightFoot: true }) },
-        poses: last.poses.map((p) => ({
-          joint: p.joint,
-          position: [...p.position],
-          rotationDeg: [...p.rotationDeg],
-        })),
-      }
-    : makeNeutralStudioPose(nextTime, `Pose ${state.studioPoses.length + 1}`);
-  state.studioPoses.push(clone);
-  state.studioSelectedPoseIdx = state.studioPoses.length - 1;
+  const atCurrent = state.studioTime > 0.02 && anim && Math.abs(state.studioTime - (last?.time || 0)) > 0.05;
+  const nextTime = atCurrent
+    ? Math.round(Math.min(10, state.studioTime) * 100) / 100
+    : Math.min(10, Math.round(((last?.time || 0) + 0.4) * 100) / 100);
+
+  let newPose;
+  if (atCurrent && anim) {
+    const sampled = samplePoseFast(anim, nextTime);
+    const joints = R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
+      const sj = sampled.joints?.[joint];
+      return {
+        joint,
+        position: sj?.position ? [...sj.position].map((v) => Math.round(v * 100) / 100) : [0, 0, 0],
+        rotationDeg: sj?.quaternion ? quatToEulerDeg(sj.quaternion).map((v) => Math.round(v * 10) / 10) : [0, 0, 0],
+      };
+    });
+    const ltY = joints.find((j) => j.joint === "LowerTorso")?.position?.[1] ?? 0;
+    const isAir = ltY > 0.85;
+    newPose = {
+      time: nextTime,
+      name: `Pose ${state.studioPoses.length + 1}`,
+      airborne: isAir,
+      easingStyle: "CubicV2",
+      easingDirection: "InOut",
+      contacts: { LeftFoot: !isAir, RightFoot: !isAir, LeftHand: false, RightHand: false },
+      poses: joints,
+    };
+  } else {
+    newPose = last
+      ? {
+          ...cloneStudioPosesList([last])[0],
+          time: nextTime,
+          name: `Pose ${state.studioPoses.length + 1}`,
+        }
+      : makeNeutralStudioPose(nextTime, `Pose ${state.studioPoses.length + 1}`);
+  }
+
+  state.studioPoses.push(newPose);
+  state.studioPoses.sort((a, b) => a.time - b.time);
+  state.studioSelectedPoseIdx = state.studioPoses.indexOf(newPose);
+  state.studioTime = newPose.time;
+  state.studioPlaying = false;
   renderStudioPoseList();
   syncStudioInspector();
+  updateStudioTransportUI();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast(`Added key pose at ${newPose.time.toFixed(2)}s`);
 }
 
 function duplicateStudioPose() {
+  pushStudioUndo();
   const src = getSelectedStudioPose();
   const copy = {
+    ...cloneStudioPosesList([src])[0],
     time: Math.min(10, Math.round(((src.time || 0) + 0.25) * 100) / 100),
     name: `${src.name || "Pose"} copy`.slice(0, 28),
-    airborne: Boolean(src.airborne),
-    contacts: { ...(src.contacts || { LeftFoot: true, RightFoot: true }) },
-    poses: src.poses.map((p) => ({
-      joint: p.joint,
-      position: [...p.position],
-      rotationDeg: [...p.rotationDeg],
-    })),
   };
   state.studioPoses.splice(state.studioSelectedPoseIdx + 1, 0, copy);
   state.studioPoses.sort((a, b) => a.time - b.time);
   state.studioSelectedPoseIdx = state.studioPoses.indexOf(copy);
+  state.studioTime = copy.time;
+  renderStudioPoseList();
+  syncStudioInspector();
+  updateStudioTransportUI();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+}
+
+function copyStudioPose() {
+  const src = getSelectedStudioPose();
+  state.studioCopiedPose = cloneStudioPosesList([src])[0];
+  syncStudioUndoRedoUI();
+  showToast(`Copied "${src.name || "Pose"}"`);
+}
+
+function pasteStudioPose() {
+  if (!state.studioCopiedPose) return;
+  pushStudioUndo();
+  const dst = getSelectedStudioPose();
+  const keepTime = dst.time;
+  const pasted = cloneStudioPosesList([state.studioCopiedPose])[0];
+  dst.name = pasted.name;
+  dst.airborne = pasted.airborne;
+  dst.easingStyle = pasted.easingStyle;
+  dst.contacts = pasted.contacts;
+  dst.poses = pasted.poses;
+  dst.time = keepTime;
   renderStudioPoseList();
   syncStudioInspector();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast(`Pasted pose onto ${keepTime.toFixed(2)}s`);
 }
 
 function deleteStudioPose() {
@@ -2122,14 +2637,58 @@ function deleteStudioPose() {
     showNotice(dom.studioNotice, "Keep at least 2 key poses so the physics solver can build in-betweens.", "warn");
     return;
   }
+  pushStudioUndo();
   state.studioPoses.splice(state.studioSelectedPoseIdx, 1);
   state.studioSelectedPoseIdx = Math.max(0, state.studioSelectedPoseIdx - 1);
   renderStudioPoseList();
   syncStudioInspector();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+}
+
+function groundSelectedStudioPose() {
+  pushStudioUndo();
+  const pose = getSelectedStudioPose();
+  const kin = computeR15Kinematics(pose.poses);
+  const lY = kin.worldPos?.LeftFoot?.[1] ?? 0;
+  const rY = kin.worldPos?.RightFoot?.[1] ?? 0;
+  const minFootY = Math.min(lY, rY) - 0.1; // account for half foot thickness
+  const lt = getJointEntry(pose, "LowerTorso");
+  lt.position[1] = Math.round((lt.position[1] - minFootY) * 100) / 100;
+  pose.airborne = false;
+  pose.contacts.LeftFoot = true;
+  pose.contacts.RightFoot = true;
+  state.studioPlaying = false;
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
+  showToast("Seated feet flush on the ground");
+}
+
+function smartFixStudioPoses() {
+  pushStudioUndo();
+  const moodKey = dom.studioMood?.value || state.mood;
+  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
+  const duration = getStudioDuration();
+  const sorted = [...state.studioPoses].sort((a, b) => a.time - b.time);
+  const sanitized = sanitizeBlockingPoses(sorted, duration);
+  const repaired = repairBlockingPoses(sanitized, { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics });
+  state.studioPoses = cloneStudioPosesList(repaired.poses);
+  state.studioSelectedPoseIdx = Math.min(state.studioSelectedPoseIdx, state.studioPoses.length - 1);
+  renderStudioPoseList();
+  syncStudioInspector();
+  applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve(true);
+  showNotice(
+    dom.studioNotice,
+    `Smart fix complete (${repaired.score}/100) · Adjusted ${repaired.fixes || 0} joint/floor limit(s).`,
+    "ok"
+  );
 }
 
 function mirrorStudioPose() {
+  pushStudioUndo();
   const pose = getSelectedStudioPose();
   const pairs = [
     ["LeftUpperArm", "RightUpperArm"],
@@ -2155,24 +2714,31 @@ function mirrorStudioPose() {
   const tmpFoot = pose.contacts.LeftFoot;
   pose.contacts.LeftFoot = pose.contacts.RightFoot;
   pose.contacts.RightFoot = tmpFoot;
+  const tmpHand = pose.contacts.LeftHand;
+  pose.contacts.LeftHand = pose.contacts.RightHand;
+  pose.contacts.RightHand = tmpHand;
   syncStudioInspector();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
   showToast("Mirrored pose left ↔ right");
 }
 
 function resetStudioJoint() {
+  pushStudioUndo();
   const pose = getSelectedStudioPose();
   const entry = getJointEntry(pose, state.studioSelectedJoint);
   entry.rotationDeg = [0, 0, 0];
   if (state.studioSelectedJoint === "LowerTorso") entry.position = [0, 0, 0];
   syncStudioInspector();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
 }
 
 function resetStudioPose() {
+  pushStudioUndo();
   const pose = getSelectedStudioPose();
   pose.airborne = false;
-  pose.contacts = { LeftFoot: true, RightFoot: true };
+  pose.contacts = { LeftFoot: true, RightFoot: true, LeftHand: false, RightHand: false };
   pose.poses = R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => ({
     joint,
     position: [0, 0, 0],
@@ -2181,7 +2747,59 @@ function resetStudioPose() {
   renderStudioPoseList();
   syncStudioInspector();
   applySelectedStudioPoseToRig();
+  scheduleStudioAutoSolve();
   showToast("Reset pose to neutral");
+}
+
+async function enhanceStudioWithAI() {
+  if (state.busy) return;
+  const moodKey = dom.studioMood?.value || state.mood;
+  const duration = getStudioDuration();
+  const title = dom.studioAnimName?.value?.trim() || "Custom Studio Motion";
+  state.busy = true;
+  if (dom.btnStudioAiEnhance) {
+    dom.btnStudioAiEnhance.disabled = true;
+    dom.btnStudioAiEnhance.textContent = "Enhancing…";
+  }
+  showNotice(dom.studioNotice, "Gemini is refining your key poses, arcs, and silhouettes…", "");
+  try {
+    pushStudioUndo();
+    const sorted = [...state.studioPoses].sort((a, b) => a.time - b.time);
+    const draft = await draftPosesWithGemini({
+      prompt: `Polish and upgrade this ${duration.toFixed(2)}s "${title}" animation. Keep the user's pose sequence and timing intact while improving anticipation, weight shift, torso twist, follow-through, and clean ground contacts.`,
+      mood: moodKey,
+      duration,
+      existingPoses: sorted,
+      onToolStatus: (msg) => showNotice(dom.studioNotice, msg, ""),
+    });
+    state.studioPoses = cloneStudioPosesList(draft.blockingPoses);
+    state.studioSelectedPoseIdx = 0;
+    renderStudioPoseList();
+    syncStudioInspector();
+    applySelectedStudioPoseToRig();
+    scheduleStudioAutoSolve(true);
+    showNotice(dom.studioNotice, `Enhanced with ${draft.model} (${draft.poseScore}/100). Live physics updated!`, "ok");
+  } catch (err) {
+    showNotice(dom.studioNotice, `AI Enhance failed: ${err.message}`, "error");
+  } finally {
+    state.busy = false;
+    if (dom.btnStudioAiEnhance) {
+      dom.btnStudioAiEnhance.disabled = false;
+      dom.btnStudioAiEnhance.textContent = "AI Enhance";
+    }
+  }
+}
+
+function exportStudioFbx() {
+  runStudioAutoSolveNow();
+  const anim = state.studioSolvedAnim;
+  if (!anim) return;
+  const fps = state.studioPhysicsReport?.fps || state.currentFps || 60;
+  const fbxText = generateFbxAscii(anim, { name: anim.name, fps });
+  const safeFile =
+    anim.name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "AnimAi_Studio";
+  downloadBlob(`${safeFile}.fbx`, fbxText, "application/octet-stream");
+  showToast(`Downloaded ${safeFile}.fbx (${fps} FPS)`);
 }
 
 function validateStudioPoses() {
@@ -2196,7 +2814,7 @@ function validateStudioPoses() {
   dom.studioScoreMeta.textContent = `Score: ${report.score}/100`;
   const phaseNote = report.poseIntent?.summary ? ` · Phases: ${report.poseIntent.summary}` : "";
   if (!report.issues?.length) {
-    showNotice(dom.studioNotice, `All ${sorted.length} poses look clean (${report.score}/100)${phaseNote}. Ready to solve!`, "ok");
+    showNotice(dom.studioNotice, `All ${sorted.length} poses look clean (${report.score}/100)${phaseNote}. Ready to export!`, "ok");
   } else {
     const issueSummary = report.issues.slice(0, 2).map((i) => `${i.pose}: ${i.problems[0]}`).join(" | ");
     showNotice(dom.studioNotice, `Score ${report.score}/100${phaseNote} · ${issueSummary}`, "warn");
@@ -2219,7 +2837,7 @@ function solveStudioInBetweens() {
   runPhysicsSolve({
     name: title,
     duration,
-    loop: false,
+    loop: state.studioLoop,
     mood: moodKey,
     blockingPoses: repaired.poses,
     source: `Pose Studio + AutoPhysics V5 (${fps} FPS)`,
@@ -2590,40 +3208,165 @@ function bindEvents() {
     showToast(`Re-solved V5 physics (${state.currentFps} FPS)`);
   });
 
-  // Pose Studio Mode bindings
+  dom.studioFps?.addEventListener("change", () => {
+    state.currentFps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+    if (state.studioView === "studio") scheduleStudioAutoSolve();
+  });
+  dom.studioFpsCustom?.addEventListener("input", () => {
+    state.currentFps = resolveFps(dom.studioFps, dom.studioFpsCustom);
+    if (state.studioView === "studio") scheduleStudioAutoSolve();
+  });
+
+  // Live Pose Studio bindings
   dom.studioPoseList?.addEventListener("click", (e) => {
     const card = e.target.closest("[data-studio-pose]");
     if (!card) return;
     state.studioSelectedPoseIdx = Number(card.dataset.studioPose) || 0;
+    const pose = getSelectedStudioPose();
+    state.studioPlaying = false;
+    state.studioTime = Number(pose.time) || 0;
     renderStudioPoseList();
     syncStudioInspector();
+    updateStudioTransportUI();
     applySelectedStudioPoseToRig();
   });
-  dom.btnStudioAddPose?.addEventListener("click", addStudioPose);
+  dom.studioPresetTabs?.addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-preset-cat]");
+    if (!tab) return;
+    state.studioPresetCategory = tab.dataset.presetCat;
+    renderStudioPresetPalette();
+  });
+  dom.studioPresetGrid?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-stamp-preset]");
+    if (!chip) return;
+    stampStudioPreset(chip.dataset.stampPreset);
+  });
+  dom.studioArmOverride?.addEventListener("change", () => {
+    if (dom.studioArmOverride.value) applyStudioArmOverride(dom.studioArmOverride.value);
+  });
+  dom.studioLegOverride?.addEventListener("change", () => {
+    if (dom.studioLegOverride.value) applyStudioLegOverride(dom.studioLegOverride.value);
+  });
+  dom.btnStudioUndo?.addEventListener("click", undoStudio);
+  dom.btnStudioRedo?.addEventListener("click", redoStudio);
+  dom.btnStudioAiEnhance?.addEventListener("click", enhanceStudioWithAI);
+  dom.btnStudioExportFbx?.addEventListener("click", exportStudioFbx);
+  dom.btnStudioAddPose?.addEventListener("click", addStudioPoseAtPlayhead);
   dom.btnStudioDupPose?.addEventListener("click", duplicateStudioPose);
+  dom.btnStudioCopyPose?.addEventListener("click", copyStudioPose);
+  dom.btnStudioPastePose?.addEventListener("click", pasteStudioPose);
   dom.btnStudioDelPose?.addEventListener("click", deleteStudioPose);
+  dom.btnStudioGround?.addEventListener("click", groundSelectedStudioPose);
+  dom.btnStudioSmartFix?.addEventListener("click", smartFixStudioPoses);
   dom.btnStudioMirror?.addEventListener("click", mirrorStudioPose);
   dom.btnStudioResetJoint?.addEventListener("click", resetStudioJoint);
   dom.btnStudioResetPose?.addEventListener("click", resetStudioPose);
   dom.btnStudioValidate?.addEventListener("click", validateStudioPoses);
   dom.btnStudioSolve?.addEventListener("click", solveStudioInBetweens);
 
+  // Studio Transport (Live Playback + Slow Motion + AutoSolve + Guides)
+  dom.btnStudioPlay?.addEventListener("click", () => {
+    if (!state.studioSolvedAnim && !state.studioRawAnim) runStudioAutoSolveNow();
+    const anim = getActiveStudioAnimation();
+    state.studioPlaying = !state.studioPlaying;
+    if (state.studioPlaying && anim && state.studioTime >= anim.duration && !state.studioLoop) {
+      state.studioTime = 0;
+    }
+    state.lastFrameMs = performance.now();
+    updateStudioTransportUI();
+  });
+  dom.btnStudioPrev?.addEventListener("click", () => {
+    const anim = getActiveStudioAnimation();
+    const dur = anim?.duration || getStudioDuration();
+    state.studioPlaying = false;
+    const step = 1 / Math.max(12, state.studioPhysicsReport?.fps || state.currentFps || 60);
+    state.studioTime = Math.max(0, Math.min(dur, state.studioTime - step));
+    updateStudioTransportUI();
+    if (anim && rig) rig.applySampledPose(samplePoseFast(anim, state.studioTime));
+  });
+  dom.btnStudioNext?.addEventListener("click", () => {
+    const anim = getActiveStudioAnimation();
+    const dur = anim?.duration || getStudioDuration();
+    state.studioPlaying = false;
+    const step = 1 / Math.max(12, state.studioPhysicsReport?.fps || state.currentFps || 60);
+    state.studioTime = Math.max(0, Math.min(dur, state.studioTime + step));
+    updateStudioTransportUI();
+    if (anim && rig) rig.applySampledPose(samplePoseFast(anim, state.studioTime));
+  });
+  dom.btnStudioLoop?.addEventListener("click", () => {
+    state.studioLoop = !state.studioLoop;
+    updateStudioTransportUI();
+  });
+  dom.btnStudioSlowmo?.addEventListener("click", () => {
+    setStudioPlaybackSpeed(state.studioSpeed <= 0.5 ? state.studioLastNonSlowSpeed || 1.0 : 0.25);
+  });
+  dom.studioSpeed?.addEventListener("change", () => {
+    setStudioPlaybackSpeed(Number(dom.studioSpeed.value) || 1.0);
+  });
+  dom.studioAutosolve?.addEventListener("change", () => {
+    state.studioAutoSolve = Boolean(dom.studioAutosolve.checked);
+    if (state.studioAutoSolve) scheduleStudioAutoSolve(true);
+    else if (dom.studioAutosolveStatus) dom.studioAutosolveStatus.textContent = "AutoSolve Off";
+  });
+  dom.btnStudioViewMode?.addEventListener("click", () => {
+    state.studioViewMode = state.studioViewMode === "solved" ? "raw" : "solved";
+    updateStudioTransportUI();
+    const anim = getActiveStudioAnimation();
+    if (anim && rig) rig.applySampledPose(samplePoseFast(anim, state.studioTime));
+  });
+  dom.btnStudioGuides?.addEventListener("click", () => {
+    state.showGuides = !state.showGuides;
+    updateStudioTransportUI();
+    renderSidebar();
+  });
+  dom.studioScrubber?.addEventListener("input", () => {
+    state.studioPlaying = false;
+    state.studioTime = Number(dom.studioScrubber.value) || 0;
+    const anim = getActiveStudioAnimation();
+    if (anim && rig) rig.applySampledPose(samplePoseFast(anim, state.studioTime));
+    updateStudioTransportUI();
+  });
+
+  // Studio Inspector bindings
+  dom.studioPoseName?.addEventListener("input", () => {
+    const pose = getSelectedStudioPose();
+    pose.name = dom.studioPoseName.value.slice(0, 32) || `Pose ${state.studioSelectedPoseIdx + 1}`;
+    dom.studioActivePoseLabel.textContent = pose.name;
+    renderStudioPoseList();
+  });
   dom.studioPoseTime?.addEventListener("input", () => {
     const pose = getSelectedStudioPose();
     pose.time = Math.max(0, Math.min(10, Number(dom.studioPoseTime.value) || 0));
     renderStudioPoseList();
+    updateStudioTransportUI();
+    scheduleStudioAutoSolve();
+  });
+  dom.studioPoseEasing?.addEventListener("change", () => {
+    pushStudioUndo();
+    const pose = getSelectedStudioPose();
+    pose.easingStyle = dom.studioPoseEasing.value || "CubicV2";
+    scheduleStudioAutoSolve();
+  });
+  dom.studioMood?.addEventListener("change", () => {
+    state.mood = dom.studioMood.value || "general";
+    renderMoodPhysicsInfo(state.mood);
+    scheduleStudioAutoSolve(true);
   });
   dom.studioPoseAirborne?.addEventListener("change", () => {
+    pushStudioUndo();
     const pose = getSelectedStudioPose();
     pose.airborne = Boolean(dom.studioPoseAirborne.checked);
     if (pose.airborne) {
-      pose.contacts = { LeftFoot: false, RightFoot: false };
+      pose.contacts.LeftFoot = false;
+      pose.contacts.RightFoot = false;
       dom.studioPoseLFoot.checked = false;
       dom.studioPoseRFoot.checked = false;
     }
     renderStudioPoseList();
+    scheduleStudioAutoSolve();
   });
   dom.studioPoseLFoot?.addEventListener("change", () => {
+    pushStudioUndo();
     const pose = getSelectedStudioPose();
     pose.contacts.LeftFoot = Boolean(dom.studioPoseLFoot.checked);
     if (pose.contacts.LeftFoot) {
@@ -2631,8 +3374,10 @@ function bindEvents() {
       dom.studioPoseAirborne.checked = false;
     }
     renderStudioPoseList();
+    scheduleStudioAutoSolve();
   });
   dom.studioPoseRFoot?.addEventListener("change", () => {
+    pushStudioUndo();
     const pose = getSelectedStudioPose();
     pose.contacts.RightFoot = Boolean(dom.studioPoseRFoot.checked);
     if (pose.contacts.RightFoot) {
@@ -2640,11 +3385,30 @@ function bindEvents() {
       dom.studioPoseAirborne.checked = false;
     }
     renderStudioPoseList();
+    scheduleStudioAutoSolve();
+  });
+  dom.studioPoseLHand?.addEventListener("change", () => {
+    pushStudioUndo();
+    const pose = getSelectedStudioPose();
+    pose.contacts.LeftHand = Boolean(dom.studioPoseLHand.checked);
+    renderStudioPoseList();
+    scheduleStudioAutoSolve();
+  });
+  dom.studioPoseRHand?.addEventListener("change", () => {
+    pushStudioUndo();
+    const pose = getSelectedStudioPose();
+    pose.contacts.RightHand = Boolean(dom.studioPoseRHand.checked);
+    renderStudioPoseList();
+    scheduleStudioAutoSolve();
   });
   dom.studioJointSelect?.addEventListener("change", () => {
     state.studioSelectedJoint = dom.studioJointSelect.value;
+    rig?.setHighlightedJoint?.(state.studioSelectedJoint);
     syncStudioInspector();
   });
+  [dom.studioRx, dom.studioRy, dom.studioRz, dom.studioPx, dom.studioPy, dom.studioPz]
+    .filter(Boolean)
+    .forEach((el) => el.addEventListener("pointerdown", () => pushStudioUndo()));
   dom.studioRx?.addEventListener("input", () => mutateSelectedJoint("rx", dom.studioRx.value));
   dom.studioRy?.addEventListener("input", () => mutateSelectedJoint("ry", dom.studioRy.value));
   dom.studioRz?.addEventListener("input", () => mutateSelectedJoint("rz", dom.studioRz.value));
@@ -2652,8 +3416,31 @@ function bindEvents() {
   dom.studioPy?.addEventListener("input", () => mutateSelectedJoint("py", dom.studioPy.value));
   dom.studioPz?.addEventListener("input", () => mutateSelectedJoint("pz", dom.studioPz.value));
 
+  // Preview Slow-Motion & Transport Controls
+  dom.btnStepPrev?.addEventListener("click", () => {
+    const anim = getActiveAnimation();
+    if (!anim) return;
+    state.playing = false;
+    const step = 1 / Math.max(12, state.physicsReport?.fps || state.currentFps || 60);
+    state.currentTime = Math.max(0, Math.min(anim.duration, state.currentTime - step));
+    updateTransportUI();
+  });
+  dom.btnStepNext?.addEventListener("click", () => {
+    const anim = getActiveAnimation();
+    if (!anim) return;
+    state.playing = false;
+    const step = 1 / Math.max(12, state.physicsReport?.fps || state.currentFps || 60);
+    state.currentTime = Math.max(0, Math.min(anim.duration, state.currentTime + step));
+    updateTransportUI();
+  });
+  dom.btnSlowmo?.addEventListener("click", () => {
+    setPlaybackSpeed(state.speed <= 0.5 ? state.lastNonSlowSpeed || 1.0 : 0.25);
+  });
+  dom.speedSegBtns?.forEach((btn) => {
+    btn.addEventListener("click", () => setPlaybackSpeed(Number(btn.dataset.speed) || 1.0));
+  });
   dom.speedSelect.addEventListener("change", () => {
-    state.speed = Number(dom.speedSelect.value) || 1.0;
+    setPlaybackSpeed(Number(dom.speedSelect.value) || 1.0);
   });
 
   dom.scrubber.addEventListener("input", () => {
@@ -2697,13 +3484,19 @@ function bindEvents() {
   dom.btnExportTargetFbx?.addEventListener("click", exportTargetFbx);
   dom.btnExportJson.addEventListener("click", exportCurrentJson);
 
-  // Keyboard shortcuts in preview (Space play/pause, Left/Right frame step, 1-5 camera presets)
+  // Keyboard shortcuts (Space play/pause, S slow-mo, Left/Right step, Ctrl+Z/Shift+Z undo/redo, 1-5 cams)
   window.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement?.tagName || "")) return;
-    if (state.screen === "studio" && state.studioView === "preview") {
+    if (state.screen !== "studio") return;
+
+    if (state.studioView === "preview") {
       if (e.key === " ") {
         e.preventDefault();
         dom.btnPlayPause.click();
+      } else if (e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        setPlaybackSpeed(state.speed <= 0.5 ? state.lastNonSlowSpeed || 1.0 : 0.25);
+        showToast(state.speed <= 0.5 ? `Slow-Mo ${state.speed}×` : `Speed ${state.speed}×`);
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         const anim = getActiveAnimation();
         if (!anim) return;
@@ -2719,6 +3512,32 @@ function bindEvents() {
           state.cameraPreset = chosen;
           dom.camBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === chosen));
           applyCameraPreset(camera, controls, chosen, getCameraOptsForCurrentScene());
+        }
+      }
+    } else if (state.studioView === "studio") {
+      if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z")) {
+        e.preventDefault();
+        if (e.shiftKey) redoStudio();
+        else undoStudio();
+      } else if ((e.metaKey || e.ctrlKey) && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault();
+        redoStudio();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        dom.btnStudioPlay?.click();
+      } else if (e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        setStudioPlaybackSpeed(state.studioSpeed <= 0.5 ? state.studioLastNonSlowSpeed || 1.0 : 0.25);
+        showToast(state.studioSpeed <= 0.5 ? `Slow-Mo ${state.studioSpeed}×` : `Speed ${state.studioSpeed}×`);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        (e.key === "ArrowRight" ? dom.btnStudioNext : dom.btnStudioPrev)?.click();
+      } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
+        const presets = ["three_quarter", "front", "side", "back", "top"];
+        const chosen = presets[Number(e.key) - 1];
+        if (chosen && camera && controls) {
+          state.cameraPreset = chosen;
+          applyCameraPreset(camera, controls, chosen);
         }
       }
     }
@@ -2785,9 +3604,33 @@ function animate(now) {
     }
   } else if (state.studioView === "studio") {
     if (targetRig) targetRig.root.visible = false;
-    physicsOverlay?.setVisible(false);
     targetPhysicsOverlay?.setVisible(false);
     eventBurstFX?.hideAll();
+
+    const anim = getActiveStudioAnimation();
+    if (state.studioPlaying && anim && anim.duration > 0) {
+      state.studioTime += dt * state.studioSpeed;
+      if (state.studioTime >= anim.duration) {
+        if (state.studioLoop) {
+          state.studioTime = wrapTimestamp(state.studioTime, anim.duration, true);
+        } else {
+          state.studioTime = anim.duration;
+          state.studioPlaying = false;
+        }
+      }
+      const sampled = samplePoseFast(anim, state.studioTime);
+      rig.applySampledPose(sampled);
+      updateStudioTransportUI();
+      if (state.showGuides && state.studioPhysicsReport && state.studioViewMode === "solved") {
+        physicsOverlay?.update(state.studioPhysicsReport, sampled.wrappedTime, rig);
+      } else {
+        physicsOverlay?.setVisible(false);
+      }
+    } else if (state.showGuides && state.studioPhysicsReport && state.studioViewMode === "solved") {
+      physicsOverlay?.update(state.studioPhysicsReport, state.studioTime, rig);
+    } else {
+      physicsOverlay?.setVisible(false);
+    }
   }
 
   controls.update();

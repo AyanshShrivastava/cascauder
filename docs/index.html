@@ -470,13 +470,20 @@
                 <div class="spinner" aria-hidden="true"></div>
                 <span id="solving-label">Solving physics…</span>
               </div>
-              <div class="viewport-hint" aria-hidden="true">Drag to orbit · Scroll to zoom</div>
+              <div class="viewport-hint" aria-hidden="true">Drag to orbit · Scroll to zoom · S: Slow-Mo · ←/→: Step · Space: Play</div>
             </div>
 
             <!-- Transport Controls -->
             <div class="transport">
               <div class="transport-row">
                 <div class="transport-left">
+                  <button id="btn-step-prev" class="icon-btn" type="button" aria-label="Previous frame" title="Step back 1 frame (←)">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="5" y="5" width="2.5" height="14" rx="0.8" />
+                      <polygon points="19,5 9,12 19,19" />
+                    </svg>
+                  </button>
+
                   <button id="btn-play-pause" class="btn btn-primary btn-sm btn-play" type="button">
                     <svg id="icon-pause" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <rect x="6" y="5" width="4" height="14" rx="1" />
@@ -486,6 +493,13 @@
                       <polygon points="6,4 20,12 6,20" />
                     </svg>
                     <span id="play-label">Pause</span>
+                  </button>
+
+                  <button id="btn-step-next" class="icon-btn" type="button" aria-label="Next frame" title="Step forward 1 frame (→)">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="5,5 15,12 5,19" />
+                      <rect x="16.5" y="5" width="2.5" height="14" rx="0.8" />
+                    </svg>
                   </button>
 
                   <button
@@ -506,23 +520,45 @@
 
                   <span class="time-readout tabular">
                     <strong id="time-now">0.00</strong> / <span id="time-max">1.20</span>s
+                    <span id="frame-readout" class="frame-readout">F1/73</span>
                   </span>
                 </div>
 
                 <div class="transport-right">
-                  <button id="btn-mode-toggle" class="btn btn-ghost btn-sm" type="button" title="Compare raw base poses against physics-solved output">
-                    Showing: <strong id="view-mode-label">Physics-solved</strong>
+                  <button
+                    id="btn-slowmo"
+                    class="btn btn-secondary btn-sm btn-slowmo"
+                    type="button"
+                    aria-pressed="false"
+                    title="Toggle slow motion 0.25× (shortcut: S)"
+                  >
+                    Slow-Mo
                   </button>
-                  <button id="btn-physics-drawer" class="btn btn-secondary btn-sm" type="button" aria-expanded="false" aria-controls="autophysics-drawer">
-                    AutoPhysics
-                  </button>
+
+                  <div class="speed-seg" role="group" aria-label="Playback speed presets">
+                    <button type="button" class="speed-seg-btn tabular" data-speed="0.1">0.1×</button>
+                    <button type="button" class="speed-seg-btn tabular" data-speed="0.25">0.25×</button>
+                    <button type="button" class="speed-seg-btn tabular" data-speed="0.5">0.5×</button>
+                    <button type="button" class="speed-seg-btn tabular active" data-speed="1">1×</button>
+                    <button type="button" class="speed-seg-btn tabular" data-speed="1.5">1.5×</button>
+                    <button type="button" class="speed-seg-btn tabular" data-speed="2">2×</button>
+                  </div>
+
                   <select id="speed-select" class="select select-compact tabular" aria-label="Playback speed">
+                    <option value="0.1">0.1x</option>
                     <option value="0.25">0.25x</option>
                     <option value="0.5">0.5x</option>
                     <option value="1" selected>1.0x</option>
                     <option value="1.5">1.5x</option>
                     <option value="2">2.0x</option>
                   </select>
+
+                  <button id="btn-mode-toggle" class="btn btn-ghost btn-sm" type="button" title="Compare raw base poses against physics-solved output">
+                    Showing: <strong id="view-mode-label">Physics-solved</strong>
+                  </button>
+                  <button id="btn-physics-drawer" class="btn btn-secondary btn-sm" type="button" aria-expanded="false" aria-controls="autophysics-drawer">
+                    AutoPhysics
+                  </button>
                 </div>
               </div>
 
@@ -770,7 +806,7 @@
           <div id="preview-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- View C: Interactive Pose Studio Mode (Manual Keyframe Blocking -> AutoPhysics In-Betweens) -->
+        <!-- View C: Live Interactive Pose Studio & Physics AutoSolve Workstation -->
         <section id="view-studio" class="pose-studio-view hidden">
           <div class="preview-topbar">
             <div class="preview-title-group">
@@ -783,13 +819,13 @@
                 aria-label="Studio animation title"
               />
               <div class="preview-meta tabular">
-                <span>Pose-to-pose blocking</span>
-                <span class="sep" aria-hidden="true">·</span>
                 <span id="studio-pose-count">2 poses</span>
                 <span class="sep" aria-hidden="true">·</span>
                 <span id="studio-duration-meta">1.20s</span>
                 <span class="sep" aria-hidden="true">·</span>
                 <span id="studio-score-meta">Score: —</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="studio-autosolve-status">AutoSolve Ready</span>
               </div>
             </div>
             <div class="preview-tools">
@@ -813,80 +849,231 @@
                   aria-label="Studio custom FPS"
                 />
               </div>
+              <button id="btn-studio-undo" class="icon-btn" type="button" aria-label="Undo pose edit" title="Undo (Ctrl+Z)" disabled>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 7v6h6" />
+                  <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+                </svg>
+              </button>
+              <button id="btn-studio-redo" class="icon-btn" type="button" aria-label="Redo pose edit" title="Redo (Ctrl+Shift+Z)" disabled>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 7v6h-6" />
+                  <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13" />
+                </svg>
+              </button>
+              <button id="btn-studio-ai-enhance" class="btn btn-secondary btn-sm" type="button" title="Let Gemini refine your manual key poses">
+                AI Enhance
+              </button>
               <button id="btn-studio-validate" class="btn btn-secondary btn-sm" type="button">
                 Check poses
               </button>
+              <button id="btn-studio-export-fbx" class="btn btn-secondary btn-sm" type="button" title="Export current live physics animation as FBX">
+                Export .fbx
+              </button>
               <button id="btn-studio-solve" class="btn btn-primary btn-sm" type="button">
-                Solve physics in-betweens →
+                Open in Preview →
               </button>
             </div>
           </div>
 
           <div class="studio-grid">
-            <!-- Left: Shared Live 3D Rig Stage + Pose Timeline Strip -->
+            <!-- Left: Shared Live 3D Rig Stage + Live Transport + Timeline + 1-Click Preset Palette -->
             <div class="studio-stage-col">
               <div class="stage-card">
                 <div id="studio-viewport" class="three-viewport studio-viewport">
-                  <div class="viewport-hint" aria-hidden="true">Drag to orbit · Scroll to zoom · Pose updates live</div>
+                  <div class="viewport-hint" aria-hidden="true">Click any limb to select · Drag to orbit · Scroll to zoom · S: Slow-Mo</div>
                 </div>
+
+                <!-- Live Studio Transport & AutoSolve Bar -->
+                <div class="transport studio-transport">
+                  <div class="transport-row">
+                    <div class="transport-left">
+                      <button id="btn-studio-prev" class="icon-btn" type="button" aria-label="Studio previous frame" title="Step back 1 frame (←)">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <rect x="5" y="5" width="2.5" height="14" rx="0.8" />
+                          <polygon points="19,5 9,12 19,19" />
+                        </svg>
+                      </button>
+                      <button id="btn-studio-play" class="btn btn-primary btn-sm btn-play" type="button">
+                        <svg id="studio-icon-pause" class="hidden" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <rect x="6" y="5" width="4" height="14" rx="1" />
+                          <rect x="14" y="5" width="4" height="14" rx="1" />
+                        </svg>
+                        <svg id="studio-icon-play" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <polygon points="6,4 20,12 6,20" />
+                        </svg>
+                        <span id="studio-play-label">Play</span>
+                      </button>
+                      <button id="btn-studio-next" class="icon-btn" type="button" aria-label="Studio next frame" title="Step forward 1 frame (→)">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <polygon points="5,5 15,12 5,19" />
+                          <rect x="16.5" y="5" width="2.5" height="14" rx="0.8" />
+                        </svg>
+                      </button>
+                      <button id="btn-studio-loop" class="icon-btn active-icon" type="button" aria-label="Toggle studio loop" aria-pressed="true" title="Toggle loop">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M17 2l4 4-4 4" />
+                          <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                          <path d="M7 22l-4-4 4-4" />
+                          <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+                        </svg>
+                      </button>
+                      <span class="time-readout tabular">
+                        <strong id="studio-time-now">0.00</strong> / <span id="studio-time-max">1.20</span>s
+                        <span id="studio-frame-readout" class="frame-readout">F1/73</span>
+                      </span>
+                    </div>
+
+                    <div class="transport-right">
+                      <button id="btn-studio-slowmo" class="btn btn-secondary btn-sm btn-slowmo" type="button" aria-pressed="false" title="Toggle slow motion 0.25× (S)">
+                        Slow-Mo
+                      </button>
+                      <select id="studio-speed" class="select select-compact tabular" aria-label="Studio playback speed">
+                        <option value="0.1">0.1x</option>
+                        <option value="0.25">0.25x</option>
+                        <option value="0.5">0.5x</option>
+                        <option value="1" selected>1.0x</option>
+                        <option value="1.5">1.5x</option>
+                        <option value="2">2.0x</option>
+                      </select>
+                      <label class="ap-check studio-autosolve-check" title="Automatically re-solve Cascadeur/OpenSim V5 physics whenever you edit a pose">
+                        <input id="studio-autosolve" type="checkbox" checked />
+                        <span>AutoSolve</span>
+                      </label>
+                      <button id="btn-studio-view-mode" class="btn btn-ghost btn-sm" type="button" title="Toggle physics-solved motion vs raw keyframe blocking">
+                        <strong id="studio-view-mode-label">Solved</strong>
+                      </button>
+                      <button id="btn-studio-guides" class="btn btn-ghost btn-sm" type="button" aria-pressed="true" title="Toggle CoM, trajectory arc, and force guides">
+                        Guides
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="scrubber-wrap">
+                    <div id="studio-scrubber-markers" class="scrubber-markers" aria-hidden="true"></div>
+                    <input
+                      id="studio-scrubber"
+                      class="scrubber"
+                      type="range"
+                      min="0"
+                      max="1.2"
+                      step="0.005"
+                      value="0"
+                      aria-label="Studio animation timeline scrubber"
+                    />
+                  </div>
+                </div>
+
+                <!-- Key Pose Strip -->
                 <div class="studio-pose-strip-wrap">
                   <div class="studio-strip-head">
-                    <span class="sidebar-label">Key poses (in-betweens solved automatically)</span>
+                    <span class="sidebar-label">Key poses</span>
                     <div class="studio-strip-btns">
-                      <button id="btn-studio-add-pose" class="btn btn-secondary btn-sm" type="button">+ Add pose</button>
+                      <button id="btn-studio-add-pose" class="btn btn-secondary btn-sm" type="button">+ At playhead</button>
                       <button id="btn-studio-dup-pose" class="btn btn-ghost btn-sm" type="button">Duplicate</button>
+                      <button id="btn-studio-copy-pose" class="btn btn-ghost btn-sm" type="button">Copy</button>
+                      <button id="btn-studio-paste-pose" class="btn btn-ghost btn-sm" type="button" disabled>Paste</button>
                       <button id="btn-studio-del-pose" class="btn btn-ghost btn-sm" type="button">Delete</button>
                     </div>
                   </div>
                   <div id="studio-pose-list" class="studio-pose-list" role="listbox" aria-label="Studio key poses"></div>
                 </div>
               </div>
+
+              <!-- 1-Click Pose Preset Library & Limb Overrides -->
+              <div class="stage-card studio-preset-card">
+                <div class="studio-preset-head">
+                  <span class="sidebar-label">Pose library (stamp onto selected key)</span>
+                  <div id="studio-preset-tabs" class="preset-tabs" role="tablist" aria-label="Pose preset categories"></div>
+                </div>
+                <div id="studio-preset-grid" class="preset-grid" aria-label="Pose presets"></div>
+                <div class="studio-override-row">
+                  <label class="ap-control">
+                    <span>Swap arms</span>
+                    <select id="studio-arm-override" class="select select-compact" aria-label="Override arm subpose">
+                      <option value="">Keep preset arms…</option>
+                    </select>
+                  </label>
+                  <label class="ap-control">
+                    <span>Swap legs</span>
+                    <select id="studio-leg-override" class="select select-compact" aria-label="Override leg subpose">
+                      <option value="">Keep preset legs…</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
               <div id="studio-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
             </div>
 
-            <!-- Right: Joint Pose & Contact Inspector -->
+            <!-- Right: Joint Pose, Contact & Timing Inspector -->
             <aside class="studio-inspector stage-card" aria-label="Joint pose editor">
               <div class="inspector-section">
                 <div class="ap-label-row">
                   <span class="sidebar-label">Selected key pose</span>
                   <strong id="studio-active-pose-label" class="tabular">Pose 1</strong>
                 </div>
+                <label class="ap-control">
+                  <span>Pose label</span>
+                  <input id="studio-pose-name" class="input input-compact" type="text" maxlength="32" value="Pose 1" aria-label="Selected pose label" />
+                </label>
                 <div class="inspector-row-2">
                   <label class="ap-control">
                     <span>Timestamp (s)</span>
-                    <input id="studio-pose-time" class="input tabular" type="number" min="0" max="10" step="0.05" value="0" />
+                    <input id="studio-pose-time" class="input input-compact tabular" type="number" min="0" max="10" step="0.05" value="0" />
                   </label>
                   <label class="ap-control">
-                    <span>Mood physics</span>
-                    <select id="studio-mood" class="select">
-                      <option value="general">General (72 kg)</option>
-                      <option value="fighting">Fighting (86 kg)</option>
-                      <option value="soft">Soft (54 kg)</option>
-                      <option value="energetic">Energetic (62 kg)</option>
-                      <option value="stealth">Stealth (78 kg)</option>
-                      <option value="cinematic">Cinematic (82 kg)</option>
+                    <span>Easing curve</span>
+                    <select id="studio-pose-easing" class="select select-compact" aria-label="Pose transition easing">
+                      <option value="CubicV2">CubicV2 (Smooth)</option>
+                      <option value="Exponential">Exponential (Snap)</option>
+                      <option value="Quad">Quad</option>
+                      <option value="Quart">Quart</option>
+                      <option value="Sine">Sine</option>
+                      <option value="Linear">Linear (Arc)</option>
                     </select>
                   </label>
                 </div>
+                <label class="ap-control">
+                  <span>Mood physics</span>
+                  <select id="studio-mood" class="select select-compact">
+                    <option value="general">General (72 kg)</option>
+                    <option value="fighting">Fighting (86 kg)</option>
+                    <option value="soft">Soft (54 kg)</option>
+                    <option value="energetic">Energetic (62 kg)</option>
+                    <option value="stealth">Stealth (78 kg)</option>
+                    <option value="cinematic">Cinematic (82 kg)</option>
+                  </select>
+                </label>
                 <div class="inspector-checks">
                   <label class="ap-check">
                     <input id="studio-pose-airborne" type="checkbox" />
-                    <span>Airborne / Mid-air move</span>
+                    <span>Airborne / Mid-air</span>
                   </label>
-                  <label class="ap-check">
-                    <input id="studio-pose-lfoot" type="checkbox" checked />
-                    <span>Left foot pinned</span>
-                  </label>
-                  <label class="ap-check">
-                    <input id="studio-pose-rfoot" type="checkbox" checked />
-                    <span>Right foot pinned</span>
-                  </label>
+                  <div class="studio-check-grid">
+                    <label class="ap-check">
+                      <input id="studio-pose-lfoot" type="checkbox" checked />
+                      <span>Left foot</span>
+                    </label>
+                    <label class="ap-check">
+                      <input id="studio-pose-rfoot" type="checkbox" checked />
+                      <span>Right foot</span>
+                    </label>
+                    <label class="ap-check">
+                      <input id="studio-pose-lhand" type="checkbox" />
+                      <span>Left hand IK</span>
+                    </label>
+                    <label class="ap-check">
+                      <input id="studio-pose-rhand" type="checkbox" />
+                      <span>Right hand IK</span>
+                    </label>
+                  </div>
                 </div>
               </div>
 
               <div class="inspector-section">
                 <label class="ap-control">
-                  <span class="sidebar-label">R15 Joint</span>
+                  <span class="sidebar-label">R15 Joint (click rig or pick)</span>
                   <select id="studio-joint-select" class="select">
                     <optgroup label="Core &amp; Head">
                       <option value="LowerTorso" selected>LowerTorso (Hips + Root Move)</option>
@@ -948,6 +1135,8 @@
                 </div>
 
                 <div class="inspector-btn-row">
+                  <button id="btn-studio-ground" class="btn btn-secondary btn-sm" type="button" title="Seat feet flush on the floor using forward kinematics">Ground feet</button>
+                  <button id="btn-studio-smart-fix" class="btn btn-secondary btn-sm" type="button" title="Auto-repair joint limits and floor clipping across all poses">Smart fix</button>
                   <button id="btn-studio-mirror" class="btn btn-secondary btn-sm" type="button">Mirror L↔R</button>
                   <button id="btn-studio-reset-joint" class="btn btn-ghost btn-sm" type="button">Reset joint</button>
                   <button id="btn-studio-reset-pose" class="btn btn-ghost btn-sm" type="button">Reset pose</button>

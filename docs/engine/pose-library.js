@@ -12,7 +12,7 @@
  * - Positive LowerArm rx bends elbow forward (NEVER negative)
  * - Positive UpperLeg rx lifts thigh forward (+90° horizontal knee raise)
  * - Negative LowerLeg rx bends knee backward (NEVER positive)
- * - Positive UpperTorso rx leans forward; negative arches back
+ * - Negative LowerTorso/UpperTorso rx leans FORWARD (-Z); positive arches BACK (+Z)
  * - LowerTorso position[1] is hip height offset in studs (0 = standing neutral)
  */
 
@@ -62,11 +62,11 @@ export const ARM_SUBPOSES = {
     RightHand: [0, 0, 10],
   },
   slam_ground: {
-    LeftUpperArm: [62, 18, 16],
-    LeftLowerArm: [14, 0, 0],
+    LeftUpperArm: [68, 14, 18],
+    LeftLowerArm: [12, 0, 0],
     LeftHand: [-18, 0, 0],
-    RightUpperArm: [62, -18, -16],
-    RightLowerArm: [14, 0, 0],
+    RightUpperArm: [68, -14, -18],
+    RightLowerArm: [12, 0, 0],
     RightHand: [-18, 0, 0],
   },
   punch_right: {
@@ -139,6 +139,54 @@ export const ARM_SUBPOSES = {
     LeftHand: [0, 0, 0],
     RightUpperArm: [-36, -10, 32],
     RightLowerArm: [84, 0, 0],
+    RightHand: [0, 0, 0],
+  },
+  wave_right: {
+    LeftUpperArm: [6, 0, -8],
+    LeftLowerArm: [14, 0, 0],
+    LeftHand: [0, 0, 0],
+    RightUpperArm: [132, -8, 28],
+    RightLowerArm: [34, 0, 12],
+    RightHand: [0, 0, 14],
+  },
+  cast_forward: {
+    LeftUpperArm: [88, 12, -16],
+    LeftLowerArm: [18, 0, 0],
+    LeftHand: [-22, 0, 0],
+    RightUpperArm: [88, -12, 16],
+    RightLowerArm: [18, 0, 0],
+    RightHand: [-22, 0, 0],
+  },
+  bow_arms: {
+    LeftUpperArm: [12, 0, -10],
+    LeftLowerArm: [16, 0, 0],
+    LeftHand: [0, 0, 0],
+    RightUpperArm: [12, 0, 10],
+    RightLowerArm: [16, 0, 0],
+    RightHand: [0, 0, 0],
+  },
+  taunt_flex: {
+    LeftUpperArm: [28, -22, -78],
+    LeftLowerArm: [112, 0, 0],
+    LeftHand: [0, 0, 0],
+    RightUpperArm: [28, 22, 78],
+    RightLowerArm: [112, 0, 0],
+    RightHand: [0, 0, 0],
+  },
+  one_hand_slam: {
+    LeftUpperArm: [-38, -14, -38],
+    LeftLowerArm: [52, 0, 0],
+    LeftHand: [0, 0, 0],
+    RightUpperArm: [72, -10, -12],
+    RightLowerArm: [14, 0, 0],
+    RightHand: [-18, 0, 0],
+  },
+  vault_brace: {
+    LeftUpperArm: [92, 6, -14],
+    LeftLowerArm: [16, 0, 0],
+    LeftHand: [-24, 0, 0],
+    RightUpperArm: [-28, 12, 34],
+    RightLowerArm: [58, 0, 0],
     RightHand: [0, 0, 0],
   },
 };
@@ -256,6 +304,46 @@ export const LEG_SUBPOSES = {
     RightLowerLeg: [-18, 0, 0],
     RightFoot: [12, 0, 0],
   },
+  walk_left: {
+    LeftUpperLeg: [22, 0, -4],
+    LeftLowerLeg: [-10, 0, 0],
+    LeftFoot: [6, 0, 0],
+    RightUpperLeg: [-18, 0, 4],
+    RightLowerLeg: [-14, 0, 0],
+    RightFoot: [-8, 0, 0],
+  },
+  walk_right: {
+    LeftUpperLeg: [-18, 0, -4],
+    LeftLowerLeg: [-14, 0, 0],
+    LeftFoot: [-8, 0, 0],
+    RightUpperLeg: [22, 0, 4],
+    RightLowerLeg: [-10, 0, 0],
+    RightFoot: [6, 0, 0],
+  },
+  sit_chair: {
+    LeftUpperLeg: [86, 0, -8],
+    LeftLowerLeg: [-88, 0, 0],
+    LeftFoot: [4, 0, 0],
+    RightUpperLeg: [86, 0, 8],
+    RightLowerLeg: [-88, 0, 0],
+    RightFoot: [4, 0, 0],
+  },
+  kneel_left: {
+    LeftUpperLeg: [84, 0, -8],
+    LeftLowerLeg: [-86, 0, 0],
+    LeftFoot: [6, 0, 0],
+    RightUpperLeg: [-8, 0, 8],
+    RightLowerLeg: [-92, 0, 0],
+    RightFoot: [16, 0, 0],
+  },
+  double_kick: {
+    LeftUpperLeg: [82, -10, -14],
+    LeftLowerLeg: [-12, 0, 0],
+    LeftFoot: [-16, 0, 0],
+    RightUpperLeg: [86, 10, 14],
+    RightLowerLeg: [-12, 0, 0],
+    RightFoot: [-16, 0, 0],
+  },
 };
 
 /* ==========================================================================
@@ -263,54 +351,70 @@ export const LEG_SUBPOSES = {
    ========================================================================== */
 
 export const POSE_PRESETS = {
-  // Stances
+  // Stances (Roblox R15 right-hand rule: negative torso rx leans FORWARD -Z; positive arches BACK +Z)
   neutral:                { airborne: false, hipY: 0,     lowerTorso: [0, 0, 0],     upperTorso: [0, 0, 0],     head: [0, 0, 0],    arms: "relaxed",           legs: "neutral",           contacts: { LeftFoot: true, RightFoot: true } },
-  ready_fighting_stance:  { airborne: false, hipY: -0.22, lowerTorso: [6, -16, 0],   upperTorso: [10, 14, -2],  head: [-8, 4, 0],   arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
-  guard_stance:           { airborne: false, hipY: -0.2,  lowerTorso: [4, -10, 0],   upperTorso: [8, 8, 0],     head: [-6, 0, 0],   arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
-  defensive_block:        { airborne: false, hipY: -0.28, lowerTorso: [8, -12, 0],   upperTorso: [14, -10, 0],  head: [-10, 8, 0],  arms: "crossed_block",     legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
-  hero_stance:            { airborne: false, hipY: -0.1,  lowerTorso: [0, 10, 0],    upperTorso: [-6, -8, 0],   head: [4, -4, 0],   arms: "spread_balance",    legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
-  victory_pose:           { airborne: false, hipY: -0.06, lowerTorso: [-4, 0, 0],    upperTorso: [-12, 0, 0],   head: [-10, 0, 0],  arms: "overhead_clasped",  legs: "neutral",           contacts: { LeftFoot: true, RightFoot: true } },
-  stealth_crouch:         { airborne: false, hipY: -0.58, lowerTorso: [14, 0, 0],    upperTorso: [28, 0, 0],    head: [-26, 0, 0],  arms: "guard",             legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
+  ready_fighting_stance:  { airborne: false, hipY: -0.22, lowerTorso: [-6, -16, 0],  upperTorso: [-10, 14, -2], head: [10, 4, 0],   arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  guard_stance:           { airborne: false, hipY: -0.2,  lowerTorso: [-4, -10, 0],  upperTorso: [-8, 8, 0],    head: [8, 0, 0],    arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  defensive_block:        { airborne: false, hipY: -0.28, lowerTorso: [-8, -12, 0],  upperTorso: [-14, -10, 0], head: [12, 8, 0],   arms: "crossed_block",     legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  hero_stance:            { airborne: false, hipY: -0.1,  lowerTorso: [0, 10, 0],    upperTorso: [6, -8, 0],    head: [-4, -4, 0],  arms: "spread_balance",    legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  victory_pose:           { airborne: false, hipY: -0.06, lowerTorso: [4, 0, 0],     upperTorso: [12, 0, 0],    head: [10, 0, 0],   arms: "overhead_clasped",  legs: "neutral",           contacts: { LeftFoot: true, RightFoot: true } },
+  stealth_crouch:         { airborne: false, hipY: -0.58, lowerTorso: [-14, 0, 0],   upperTorso: [-28, 0, 0],   head: [26, 0, 0],   arms: "guard",             legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
 
-  // Anticipation / Crouch
-  deep_crouch_coil:       { airborne: false, hipY: -0.78, lowerTorso: [18, -8, 0],   upperTorso: [30, -14, 0],  head: [-28, 12, 0], arms: "pulled_back",       legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
-  crouch_arms_back:       { airborne: false, hipY: -0.74, lowerTorso: [16, 0, 0],    upperTorso: [34, 0, 0],    head: [-30, 0, 0],  arms: "pulled_back",       legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
-  charge_power_up:        { airborne: false, hipY: -0.54, lowerTorso: [10, 0, 0],    upperTorso: [18, 0, 0],    head: [-14, 0, 0],  arms: "pulled_back",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
-  squat_low:              { airborne: false, hipY: -0.68, lowerTorso: [12, 0, 0],    upperTorso: [24, 0, 0],    head: [-20, 0, 0],  arms: "guard",             legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
+  // Anticipation / Crouch (leaning forward -Z with arms swept back +Z)
+  deep_crouch_coil:       { airborne: false, hipY: -0.78, lowerTorso: [-18, -8, 0],  upperTorso: [-30, -14, 0], head: [28, 12, 0],  arms: "pulled_back",       legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
+  crouch_arms_back:       { airborne: false, hipY: -0.74, lowerTorso: [-16, 0, 0],   upperTorso: [-34, 0, 0],   head: [30, 0, 0],   arms: "pulled_back",       legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
+  charge_power_up:        { airborne: false, hipY: -0.54, lowerTorso: [-10, 0, 0],   upperTorso: [-18, 0, 0],   head: [14, 0, 0],   arms: "pulled_back",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
+  squat_low:              { airborne: false, hipY: -0.68, lowerTorso: [-12, 0, 0],   upperTorso: [-24, 0, 0],   head: [20, 0, 0],   arms: "guard",             legs: "deep_crouch",       contacts: { LeftFoot: true, RightFoot: true } },
 
   // Takeoff / Aerial
-  launch_leap:            { airborne: true,  hipY: 1.55,  lowerTorso: [-12, 12, 0],  upperTorso: [-10, 18, 0],  head: [8, -12, 0],  arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
-  flying_knee_strike:     { airborne: true,  hipY: 2.65,  lowerTorso: [10, 26, -6],  upperTorso: [18, 32, -8],  head: [-12, -26, 0], arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
-  spinning_knee_apex:     { airborne: true,  hipY: 3.15,  lowerTorso: [12, 145, -8], upperTorso: [16, 46, -8],  head: [-10, -28, 0], arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
-  aerial_side_kick:       { airborne: true,  hipY: 2.55,  lowerTorso: [4, 72, -24],  upperTorso: [-8, -28, 22], head: [6, -42, 0],  arms: "spread_balance",    legs: "kick_right",        contacts: { LeftFoot: false, RightFoot: false } },
-  backflip_tuck:          { airborne: true,  hipY: 2.85,  lowerTorso: [-165, 0, 0],  upperTorso: [28, 0, 0],    head: [22, 0, 0],   arms: "guard",             legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
-  frontflip_tuck:         { airborne: true,  hipY: 2.85,  lowerTorso: [165, 0, 0],   upperTorso: [30, 0, 0],    head: [24, 0, 0],   arms: "guard",             legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
-  airborne_overhead_clasp:{ airborne: true,  hipY: 2.75,  lowerTorso: [-14, 0, 0],   upperTorso: [-16, 0, 0],   head: [12, 0, 0],   arms: "overhead_clasped",  legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
-  airborne_dive_plummet:  { airborne: true,  hipY: 1.75,  lowerTorso: [22, 0, 0],    upperTorso: [26, 0, 0],    head: [-14, 0, 0],  arms: "overhead_clasped",  legs: "wide_slam",         contacts: { LeftFoot: false, RightFoot: false } },
-  airborne_slash:         { airborne: true,  hipY: 2.45,  lowerTorso: [14, -22, 0],  upperTorso: [22, 34, -8],  head: [-12, -16, 0], arms: "slash_high",        legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
-  superhero_float:        { airborne: true,  hipY: 2.9,   lowerTorso: [-10, 0, 0],   upperTorso: [-12, 0, 0],   head: [8, 0, 0],    arms: "spread_balance",    legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
-  airborne_recoil:        { airborne: true,  hipY: 3.6,   lowerTorso: [-34, 10, 12], upperTorso: [-28, 12, 10], head: [-20, 0, 0],  arms: "spread_balance",    legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  launch_leap:            { airborne: true,  hipY: 1.55,  lowerTorso: [12, 12, 0],   upperTorso: [10, 18, 0],   head: [-8, -12, 0], arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
+  flying_knee_strike:     { airborne: true,  hipY: 2.65,  lowerTorso: [-10, 26, -6], upperTorso: [-18, 32, -8], head: [12, -26, 0], arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
+  spinning_knee_apex:     { airborne: true,  hipY: 3.15,  lowerTorso: [-12, 145, -8],upperTorso: [-16, 46, -8], head: [10, -28, 0], arms: "knee_strike_drive", legs: "flying_knee_right", contacts: { LeftFoot: false, RightFoot: false } },
+  aerial_side_kick:       { airborne: true,  hipY: 2.55,  lowerTorso: [-4, 72, -24], upperTorso: [8, -28, 22],  head: [-6, -42, 0], arms: "spread_balance",    legs: "kick_right",        contacts: { LeftFoot: false, RightFoot: false } },
+  backflip_tuck:          { airborne: true,  hipY: 2.85,  lowerTorso: [165, 0, 0],   upperTorso: [-28, 0, 0],   head: [-22, 0, 0],  arms: "guard",             legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  frontflip_tuck:         { airborne: true,  hipY: 2.85,  lowerTorso: [-165, 0, 0],  upperTorso: [-30, 0, 0],   head: [-24, 0, 0],  arms: "guard",             legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  airborne_overhead_clasp:{ airborne: true,  hipY: 2.75,  lowerTorso: [10, 0, 0],    upperTorso: [14, 0, 0],    head: [-12, 0, 0],  arms: "overhead_clasped",  legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
+  airborne_dive_plummet:  { airborne: true,  hipY: 1.75,  lowerTorso: [-22, 0, 0],   upperTorso: [-26, 0, 0],   head: [18, 0, 0],   arms: "overhead_clasped",  legs: "wide_slam",         contacts: { LeftFoot: false, RightFoot: false } },
+  airborne_slash:         { airborne: true,  hipY: 2.45,  lowerTorso: [-14, -22, 0], upperTorso: [-22, 34, -8], head: [14, -16, 0], arms: "slash_high",        legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  superhero_float:        { airborne: true,  hipY: 2.9,   lowerTorso: [10, 0, 0],    upperTorso: [12, 0, 0],    head: [-8, 0, 0],   arms: "spread_balance",    legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
+  airborne_recoil:        { airborne: true,  hipY: 3.6,   lowerTorso: [34, 10, 12],  upperTorso: [28, 12, 10],  head: [20, 0, 0],   arms: "spread_balance",    legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
 
   // Strikes / Ground Action
-  ground_fist_slam_wide:  { airborne: false, hipY: -0.92, lowerTorso: [26, 0, 0],    upperTorso: [46, 0, 0],    head: [-34, 0, 0],  arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true, LeftHand: true, RightHand: true } },
-  overhead_windup_standing:{ airborne: false, hipY: -0.14, lowerTorso: [-8, 0, 0],   upperTorso: [-16, 0, 0],   head: [10, 0, 0],   arms: "overhead_clasped",  legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
-  punch_jab_left:         { airborne: false, hipY: -0.22, lowerTorso: [8, 18, 0],    upperTorso: [12, 24, 0],   head: [-8, -22, 0], arms: "punch_left",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
-  punch_cross_right:      { airborne: false, hipY: -0.24, lowerTorso: [10, -24, 0],  upperTorso: [16, -34, 0],  head: [-10, 28, 0], arms: "punch_right",       legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
-  uppercut_rising:        { airborne: false, hipY: -0.06, lowerTorso: [-6, -26, 0],  upperTorso: [-14, -36, -6], head: [6, 28, 0],  arms: "uppercut_right",    legs: "lunge_right",       contacts: { LeftFoot: true, RightFoot: true } },
-  roundhouse_kick:        { airborne: false, hipY: -0.08, lowerTorso: [4, -46, -18], upperTorso: [-12, 28, 18], head: [4, 24, 0],   arms: "guard",             legs: "kick_right",        contacts: { LeftFoot: true, RightFoot: false } },
-  sword_slash_windup:     { airborne: false, hipY: -0.24, lowerTorso: [8, 28, 0],    upperTorso: [12, 36, -6],  head: [-8, -32, 0], arms: "slash_high",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
-  sword_slash_diagonal:   { airborne: false, hipY: -0.32, lowerTorso: [12, -26, 0],  upperTorso: [20, -44, 8],  head: [-10, 32, 0], arms: "slash_low",         legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
-  sword_slash_overhead:   { airborne: false, hipY: -0.46, lowerTorso: [18, 0, 0],    upperTorso: [36, -14, 0],  head: [-22, 8, 0],  arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
-  sword_follow_through:   { airborne: false, hipY: -0.28, lowerTorso: [10, -34, 0],  upperTorso: [16, -42, 6],  head: [-8, 30, 0],  arms: "slash_wide",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
-  hit_recoil:             { airborne: false, hipY: -0.24, lowerTorso: [-16, 10, 0],  upperTorso: [-28, 14, 8],  head: [-22, 0, 0],  arms: "spread_balance",    legs: "lunge_right",       contacts: { LeftFoot: true, RightFoot: true } },
-  knockback_fall:         { airborne: true,  hipY: 1.4,   lowerTorso: [-54, 8, 12],  upperTorso: [-26, 10, 8],  head: [-18, 0, 0],  arms: "spread_balance",    legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
+  ground_fist_slam_wide:  { airborne: false, hipY: -0.95, lowerTorso: [-24, 0, 0],   upperTorso: [-44, 0, 0],   head: [34, 0, 0],   arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true, LeftHand: true, RightHand: true } },
+  overhead_windup_standing:{ airborne: false, hipY: -0.14, lowerTorso: [8, 0, 0],    upperTorso: [14, 0, 0],    head: [-10, 0, 0],  arms: "overhead_clasped",  legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
+  punch_jab_left:         { airborne: false, hipY: -0.22, lowerTorso: [-8, 18, 0],   upperTorso: [-12, 24, 0],  head: [8, -22, 0],  arms: "punch_left",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  punch_cross_right:      { airborne: false, hipY: -0.24, lowerTorso: [-10, -24, 0], upperTorso: [-16, -34, 0], head: [10, 28, 0],  arms: "punch_right",       legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  uppercut_rising:        { airborne: false, hipY: -0.06, lowerTorso: [6, -26, 0],   upperTorso: [14, -36, -6], head: [-6, 28, 0],  arms: "uppercut_right",    legs: "lunge_right",       contacts: { LeftFoot: true, RightFoot: true } },
+  roundhouse_kick:        { airborne: false, hipY: -0.08, lowerTorso: [-4, -46, -18],upperTorso: [12, 28, 18],  head: [-4, 24, 0],  arms: "guard",             legs: "kick_right",        contacts: { LeftFoot: true, RightFoot: false } },
+  sword_slash_windup:     { airborne: false, hipY: -0.24, lowerTorso: [-8, 28, 0],   upperTorso: [-12, 36, -6], head: [8, -32, 0],  arms: "slash_high",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  sword_slash_diagonal:   { airborne: false, hipY: -0.32, lowerTorso: [-12, -26, 0], upperTorso: [-20, -44, 8], head: [10, 32, 0],  arms: "slash_low",         legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  sword_slash_overhead:   { airborne: false, hipY: -0.46, lowerTorso: [-18, 0, 0],   upperTorso: [-36, -14, 0], head: [22, 8, 0],   arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
+  sword_follow_through:   { airborne: false, hipY: -0.28, lowerTorso: [-10, -34, 0], upperTorso: [-16, -42, 6], head: [8, 30, 0],   arms: "slash_wide",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  hit_recoil:             { airborne: false, hipY: -0.24, lowerTorso: [16, 10, 0],   upperTorso: [28, 14, 8],   head: [22, 0, 0],   arms: "spread_balance",    legs: "lunge_right",       contacts: { LeftFoot: true, RightFoot: true } },
+  knockback_fall:         { airborne: true,  hipY: 1.4,   lowerTorso: [54, 8, 12],   upperTorso: [26, 10, 8],   head: [18, 0, 0],   arms: "spread_balance",    legs: "dive_spread",       contacts: { LeftFoot: false, RightFoot: false } },
 
   // Locomotion / Recovery
-  run_stride_left:        { airborne: false, hipY: -0.14, lowerTorso: [12, -8, 0],   upperTorso: [16, 14, 0],   head: [-12, -6, 0], arms: "punch_right",       legs: "stride_left",       contacts: { LeftFoot: true, RightFoot: false } },
-  run_stride_right:       { airborne: false, hipY: -0.14, lowerTorso: [12, 8, 0],    upperTorso: [16, -14, 0],  head: [-12, 6, 0],  arms: "punch_left",        legs: "stride_right",      contacts: { LeftFoot: false, RightFoot: true } },
-  dash_forward:           { airborne: false, hipY: -0.34, lowerTorso: [18, 0, 0],    upperTorso: [28, 0, 0],    head: [-20, 0, 0],  arms: "pulled_back",       legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: false } },
-  landing_shock_absorb:   { airborne: false, hipY: -0.76, lowerTorso: [20, 0, 0],    upperTorso: [36, 0, 0],    head: [-26, 0, 0],  arms: "spread_balance",    legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
-  recover_rise:           { airborne: false, hipY: -0.36, lowerTorso: [10, -8, 0],   upperTorso: [16, 6, 0],    head: [-10, 0, 0],  arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  run_stride_left:        { airborne: false, hipY: -0.14, lowerTorso: [-12, -8, 0],  upperTorso: [-16, 14, 0],  head: [12, -6, 0],  arms: "punch_right",       legs: "stride_left",       contacts: { LeftFoot: true, RightFoot: false } },
+  run_stride_right:       { airborne: false, hipY: -0.14, lowerTorso: [-12, 8, 0],   upperTorso: [-16, -14, 0], head: [12, 6, 0],   arms: "punch_left",        legs: "stride_right",      contacts: { LeftFoot: false, RightFoot: true } },
+  dash_forward:           { airborne: false, hipY: -0.34, lowerTorso: [-18, 0, 0],   upperTorso: [-28, 0, 0],   head: [20, 0, 0],   arms: "pulled_back",       legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: false } },
+  landing_shock_absorb:   { airborne: false, hipY: -0.76, lowerTorso: [-20, 0, 0],   upperTorso: [-36, 0, 0],   head: [26, 0, 0],   arms: "spread_balance",    legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
+  recover_rise:           { airborne: false, hipY: -0.36, lowerTorso: [-10, -8, 0],  upperTorso: [-16, 6, 0],   head: [10, 0, 0],   arms: "guard",             legs: "ready",             contacts: { LeftFoot: true, RightFoot: true } },
+  walk_stride_left:       { airborne: false, hipY: -0.06, lowerTorso: [-4, -4, 0],   upperTorso: [-6, 8, 0],    head: [4, -4, 0],   arms: "relaxed",           legs: "walk_left",         contacts: { LeftFoot: true, RightFoot: false } },
+  walk_stride_right:      { airborne: false, hipY: -0.06, lowerTorso: [-4, 4, 0],    upperTorso: [-6, -8, 0],   head: [4, 4, 0],    arms: "relaxed",           legs: "walk_right",        contacts: { LeftFoot: false, RightFoot: true } },
+
+  // Expressive, Cinematic & Parkour
+  wave_hello:             { airborne: false, hipY: 0,     lowerTorso: [0, 6, 0],     upperTorso: [4, -8, -4],   head: [0, -6, 6],   arms: "wave_right",        legs: "neutral",           contacts: { LeftFoot: true, RightFoot: true } },
+  bow_respect:            { airborne: false, hipY: -0.18, lowerTorso: [-20, 0, 0],   upperTorso: [-34, 0, 0],   head: [-14, 0, 0],  arms: "bow_arms",          legs: "neutral",           contacts: { LeftFoot: true, RightFoot: true } },
+  taunt_flex:             { airborne: false, hipY: -0.14, lowerTorso: [4, 0, 0],     upperTorso: [10, 0, 0],    head: [-6, 0, 0],   arms: "taunt_flex",        legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
+  cast_spell:             { airborne: false, hipY: -0.16, lowerTorso: [-6, -10, 0],  upperTorso: [-12, 12, 0],  head: [8, -4, 0],   arms: "cast_forward",      legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
+  sit_chair:              { airborne: false, hipY: -0.78, lowerTorso: [4, 0, 0],     upperTorso: [4, 0, 0],     head: [0, 0, 0],    arms: "relaxed",           legs: "sit_chair",         contacts: { LeftFoot: true, RightFoot: true } },
+  kneel_one_knee:         { airborne: false, hipY: -0.72, lowerTorso: [-8, 0, 0],    upperTorso: [-12, 0, 0],   head: [10, 0, 0],   arms: "guard",             legs: "kneel_left",        contacts: { LeftFoot: true, RightFoot: false } },
+  superhero_landing:      { airborne: false, hipY: -0.88, lowerTorso: [-22, -10, 0], upperTorso: [-36, 12, 0],  head: [28, -8, 0],  arms: "one_hand_slam",     legs: "kneel_left",        contacts: { LeftFoot: true, RightFoot: false, RightHand: true } },
+  one_hand_slam:          { airborne: false, hipY: -0.88, lowerTorso: [-22, -14, 0], upperTorso: [-38, -12, 0], head: [30, 8, 0],   arms: "one_hand_slam",     legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true, RightHand: true } },
+  parkour_vault:          { airborne: true,  hipY: 1.95,  lowerTorso: [-18, -18, -32], upperTorso: [-14, 16, 18], head: [10, 0, 0], arms: "vault_brace",       legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  dodge_roll_tuck:        { airborne: true,  hipY: 0.95,  lowerTorso: [-145, 0, 0],  upperTorso: [-32, 0, 0],   head: [-24, 0, 0],  arms: "crossed_block",     legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
+  double_kick_air:        { airborne: true,  hipY: 2.75,  lowerTorso: [18, 0, 0],    upperTorso: [20, 0, 0],    head: [-14, 0, 0],  arms: "pulled_back",       legs: "double_kick",       contacts: { LeftFoot: false, RightFoot: false } },
+  parry_counter:          { airborne: false, hipY: -0.22, lowerTorso: [-6, -24, 0],  upperTorso: [-10, -28, 0], head: [8, 22, 0],   arms: "slash_high",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
 };
 
 const PRESET_ALIASES = {
@@ -374,9 +478,98 @@ const PRESET_ALIASES = {
   recoil: "hit_recoil",
   knockback: "knockback_fall",
   stealth: "stealth_crouch",
+  wave: "wave_hello",
+  hello: "wave_hello",
+  greet: "wave_hello",
+  bow: "bow_respect",
+  flex: "taunt_flex",
+  taunt: "taunt_flex",
+  cast: "cast_spell",
+  spell: "cast_spell",
+  magic: "cast_spell",
+  sit: "sit_chair",
+  chair: "sit_chair",
+  kneel: "kneel_one_knee",
+  superhero: "superhero_landing",
+  superhero_land: "superhero_landing",
+  vault: "parkour_vault",
+  parkour: "parkour_vault",
+  roll: "dodge_roll_tuck",
+  dodge_roll: "dodge_roll_tuck",
+  dodge: "dodge_roll_tuck",
+  double_kick: "double_kick_air",
+  dropkick: "double_kick_air",
+  walk: "walk_stride_left",
+  parry_counter: "parry_counter",
+  counter: "parry_counter",
+  one_hand_slam: "one_hand_slam",
 };
 
 export const POSE_PRESET_NAMES = Object.keys(POSE_PRESETS);
+
+export const POSE_LABELS = {
+  neutral: "Neutral",
+  ready_fighting_stance: "Ready Guard",
+  guard_stance: "High Guard",
+  defensive_block: "Cross Block",
+  hero_stance: "Hero Stance",
+  victory_pose: "Victory",
+  stealth_crouch: "Stealth Crouch",
+  deep_crouch_coil: "Coil Crouch",
+  crouch_arms_back: "Arms-Back Coil",
+  charge_power_up: "Power Charge",
+  squat_low: "Deep Squat",
+  launch_leap: "Takeoff Leap",
+  flying_knee_strike: "Flying Knee",
+  spinning_knee_apex: "Spin Knee Apex",
+  aerial_side_kick: "Flying Kick",
+  backflip_tuck: "Backflip Tuck",
+  frontflip_tuck: "Frontflip Tuck",
+  airborne_overhead_clasp: "Overhead Clasp",
+  airborne_dive_plummet: "Heavy Plummet",
+  airborne_slash: "Air Slash",
+  superhero_float: "Air Float",
+  airborne_recoil: "Air Recoil",
+  ground_fist_slam_wide: "Fist Slam",
+  overhead_windup_standing: "Overhead Windup",
+  punch_jab_left: "Jab (L)",
+  punch_cross_right: "Cross (R)",
+  uppercut_rising: "Uppercut",
+  roundhouse_kick: "Roundhouse",
+  sword_slash_windup: "Slash Windup",
+  sword_slash_diagonal: "Diag Slash",
+  sword_slash_overhead: "Overhead Cut",
+  sword_follow_through: "Follow-Through",
+  hit_recoil: "Hit Recoil",
+  knockback_fall: "Knockback",
+  run_stride_left: "Run L",
+  run_stride_right: "Run R",
+  walk_stride_left: "Walk L",
+  walk_stride_right: "Walk R",
+  dash_forward: "Dash",
+  landing_shock_absorb: "Land Absorb",
+  recover_rise: "Recover Rise",
+  wave_hello: "Wave Hello",
+  bow_respect: "Bow",
+  taunt_flex: "Flex / Taunt",
+  cast_spell: "Cast Spell",
+  sit_chair: "Sit",
+  kneel_one_knee: "Kneel",
+  superhero_landing: "Hero Land",
+  one_hand_slam: "1-Hand Slam",
+  parkour_vault: "Parkour Vault",
+  dodge_roll_tuck: "Dodge Roll",
+  double_kick_air: "Dropkick",
+  parry_counter: "Parry Counter",
+};
+
+export const POSE_CATEGORIES = [
+  { id: "combat", label: "Combat", presets: ["ready_fighting_stance", "deep_crouch_coil", "punch_jab_left", "punch_cross_right", "uppercut_rising", "roundhouse_kick", "defensive_block", "parry_counter", "ground_fist_slam_wide", "one_hand_slam"] },
+  { id: "aerial", label: "Aerial", presets: ["launch_leap", "flying_knee_strike", "spinning_knee_apex", "aerial_side_kick", "double_kick_air", "backflip_tuck", "frontflip_tuck", "airborne_overhead_clasp", "airborne_dive_plummet", "parkour_vault", "dodge_roll_tuck"] },
+  { id: "sword", label: "Sword", presets: ["guard_stance", "sword_slash_windup", "sword_slash_diagonal", "sword_slash_overhead", "sword_follow_through", "airborne_slash", "hit_recoil", "knockback_fall"] },
+  { id: "move", label: "Locomotion", presets: ["neutral", "walk_stride_left", "walk_stride_right", "run_stride_left", "run_stride_right", "dash_forward", "stealth_crouch", "landing_shock_absorb", "recover_rise", "superhero_landing"] },
+  { id: "emote", label: "Expressive", presets: ["wave_hello", "bow_respect", "taunt_flex", "cast_spell", "hero_stance", "victory_pose", "sit_chair", "kneel_one_knee", "charge_power_up"] },
+];
 
 export function resolvePresetKey(rawName) {
   const clean = String(rawName || "")
@@ -410,6 +603,12 @@ function resolveArmPose(name) {
   if (/guard|ready|fight/.test(key)) return ARM_SUBPOSES.guard;
   if (/slash.*high/.test(key)) return ARM_SUBPOSES.slash_high;
   if (/slash.*low/.test(key)) return ARM_SUBPOSES.slash_low;
+  if (/wave|greet|hello/.test(key)) return ARM_SUBPOSES.wave_right;
+  if (/cast|spell|magic/.test(key)) return ARM_SUBPOSES.cast_forward;
+  if (/bow/.test(key)) return ARM_SUBPOSES.bow_arms;
+  if (/flex|taunt/.test(key)) return ARM_SUBPOSES.taunt_flex;
+  if (/vault/.test(key)) return ARM_SUBPOSES.vault_brace;
+  if (/one.*hand|hero/.test(key)) return ARM_SUBPOSES.one_hand_slam;
   if (/knee/.test(key)) return ARM_SUBPOSES.knee_strike_drive;
   return null;
 }
@@ -430,6 +629,11 @@ function resolveLegPose(name) {
   if (/lunge/.test(key)) return LEG_SUBPOSES.lunge_left;
   if (/stride.*r/.test(key)) return LEG_SUBPOSES.stride_right;
   if (/stride/.test(key)) return LEG_SUBPOSES.stride_left;
+  if (/walk.*r/.test(key)) return LEG_SUBPOSES.walk_right;
+  if (/walk/.test(key)) return LEG_SUBPOSES.walk_left;
+  if (/sit|chair/.test(key)) return LEG_SUBPOSES.sit_chair;
+  if (/kneel|hero/.test(key)) return LEG_SUBPOSES.kneel_left;
+  if (/double.*kick|dropkick/.test(key)) return LEG_SUBPOSES.double_kick;
   if (/ready|guard|fight/.test(key)) return LEG_SUBPOSES.ready;
   return null;
 }
@@ -542,7 +746,7 @@ export function compileBeatToKeyframe(beat, idx, duration, physicsOpts = {}) {
 
   // Torso lean / twist / facing overrides
   if (Number.isFinite(Number(beat?.torsoLeanDeg))) {
-    jMap.UpperTorso.rotationDeg[0] = clamp(Number(beat.torsoLeanDeg), -38, 56);
+    jMap.UpperTorso.rotationDeg[0] = clamp(-Number(beat.torsoLeanDeg), -56, 38);
     // Counter-pitch head so character keeps eyes on the opponent!
     jMap.Head.rotationDeg[0] = clamp(-jMap.UpperTorso.rotationDeg[0] * 0.65, -36, 36);
   }
@@ -627,6 +831,8 @@ export function compileBeatToKeyframe(beat, idx, duration, physicsOpts = {}) {
       joint,
       position: finalMap[joint].position.map((v) => round2(v)),
       rotationDeg: finalMap[joint].rotationDeg.map((v) => round2(v)),
+      ...(beat?.easingStyle ? { easingStyle: String(beat.easingStyle) } : {}),
+      ...(beat?.easingDirection ? { easingDirection: String(beat.easingDirection) } : {}),
     })),
   };
 }

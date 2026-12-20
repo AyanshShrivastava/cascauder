@@ -384,11 +384,30 @@ function sampleSinglePass(animation, wrappedTime) {
         const easedAlpha = prev.pose.easingStyle === "Linear"
             ? rawAlpha
             : evalRobloxEasing(rawAlpha, prev.pose.easingStyle, prev.pose.easingDirection);
-        const pos = [
-            round3(prev.pose.position[0] + (next.pose.position[0] - prev.pose.position[0]) * easedAlpha),
-            round3(prev.pose.position[1] + (next.pose.position[1] - prev.pose.position[1]) * easedAlpha),
-            round3(prev.pose.position[2] + (next.pose.position[2] - prev.pose.position[2]) * easedAlpha),
-        ];
+        let pos;
+        const pPrev = lo > 0 && !track[lo].teleport ? track[lo - 1].pose.position : prev.pose.position;
+        const pNext = lo + 2 < n && !track[lo + 2].teleport ? track[lo + 2].pose.position : next.pose.position;
+        if (prev.pose.easingStyle === "Linear" && lo > 0 && lo + 2 < n && span <= 0.05 && n >= 16) {
+            // Smooth Catmull-Rom spline on dense tracks for fluid ultra-slow-motion (0.1x/0.25x) arcs without sparse blocking overshoot
+            const t = easedAlpha;
+            const t2 = t * t;
+            const t3 = t2 * t;
+            const p0 = pPrev;
+            const p1 = prev.pose.position;
+            const p2 = next.pose.position;
+            const p3 = pNext;
+            pos = [
+                round3(0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)),
+                round3(0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)),
+                round3(0.5 * ((2 * p1[2]) + (-p0[2] + p2[2]) * t + (2 * p0[2] - 5 * p1[2] + 4 * p2[2] - p3[2]) * t2 + (-p0[2] + 3 * p1[2] - 3 * p2[2] + p3[2]) * t3)),
+            ];
+        } else {
+            pos = [
+                round3(prev.pose.position[0] + (next.pose.position[0] - prev.pose.position[0]) * easedAlpha),
+                round3(prev.pose.position[1] + (next.pose.position[1] - prev.pose.position[1]) * easedAlpha),
+                round3(prev.pose.position[2] + (next.pose.position[2] - prev.pose.position[2]) * easedAlpha),
+            ];
+        }
         const quat = slerpQuat(prev.pose.quaternion, next.pose.quaternion, easedAlpha);
         out[joint] = {
             joint,

@@ -279,9 +279,46 @@ export function createR15Rig(paletteKey = "classic") {
   addJointOrb(rightFoot, 0.12);
   addBoxMesh(rightFoot, [0.84, 0.21, 1.06], [0, -0.105, -0.09], pal.rFoot);
 
+  // Tag every part mesh with its owning R15 joint name so 3D viewport clicking works cleanly
+  const pickableMeshes = [];
+  const partMaterialsByJoint = {};
+  for (const [jName, group] of Object.entries(joints)) {
+    if (jName === "HumanoidRootPart") continue;
+    partMaterialsByJoint[jName] = [];
+    for (const child of group.children) {
+      if (child.isMesh && child !== visor) {
+        child.userData.jointName = jName;
+        pickableMeshes.push(child);
+        if (child.material && "emissive" in child.material) {
+          partMaterialsByJoint[jName].push(child.material);
+        }
+      }
+    }
+  }
+
+  let activeHighlightJoint = null;
+  function setHighlightedJoint(jointName = null) {
+    if (activeHighlightJoint === jointName) return;
+    if (activeHighlightJoint && partMaterialsByJoint[activeHighlightJoint]) {
+      for (const mat of partMaterialsByJoint[activeHighlightJoint]) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+    activeHighlightJoint = jointName;
+    if (activeHighlightJoint && partMaterialsByJoint[activeHighlightJoint]) {
+      for (const mat of partMaterialsByJoint[activeHighlightJoint]) {
+        mat.emissive.setHex(0x3b82f6);
+        mat.emissiveIntensity = 0.42;
+      }
+    }
+  }
+
   return {
     root,
     joints,
+    pickableMeshes,
+    setHighlightedJoint,
     applySampledPose(sampledFrame) {
       for (const [name, group] of Object.entries(joints)) {
         const rest = group.userData.restPos;

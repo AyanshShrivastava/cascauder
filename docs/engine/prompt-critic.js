@@ -366,9 +366,9 @@ export function auditAndPolishPosesForPrompt(
         lt.position[1] < -0.55 ||
         lt.position[1] > 0.2;
       if (needsFix) {
-        lt.rotationDeg = [6, -16, 0];
-        ut.rotationDeg = [10, 14, -2];
-        hd.rotationDeg = [-8, 4, 0];
+        lt.rotationDeg = [-6, -16, 0];
+        ut.rotationDeg = [-10, 14, -2];
+        hd.rotationDeg = [10, 4, 0];
         applySubPose(kf, ARM_SUBPOSES.guard);
         applySubPose(kf, LEG_SUBPOSES.ready);
         lt.position[1] = -0.22;
@@ -390,9 +390,9 @@ export function auditAndPolishPosesForPrompt(
           lt.position[1] = Math.min(lt.position[1], -0.72);
           fixed = true;
         }
-        if (ut.rotationDeg[0] < 22) {
-          ut.rotationDeg[0] = 30;
-          hd.rotationDeg[0] = -26;
+        if (ut.rotationDeg[0] > -22) {
+          ut.rotationDeg[0] = -30;
+          hd.rotationDeg[0] = 26;
           fixed = true;
         }
         if (localArmsBack && (la.rotationDeg[0] > -22 || ra.rotationDeg[0] > -22)) {
@@ -477,11 +477,11 @@ export function auditAndPolishPosesForPrompt(
           auditNotes.push(`${kf.name} (${kf.time}s): Raised both clasped fists overhead`);
           correctionsApplied++;
         }
-        // Keep downward momentum crisp when plummeting
-        if (localPlummet && ut.rotationDeg[0] < 10 && kf.time >= (w.start + w.end) * 0.5) {
-          ut.rotationDeg[0] = 22;
-          lt.rotationDeg[0] = 16;
-          hd.rotationDeg[0] = -14;
+        // Keep downward momentum crisp when plummeting (negative torso rx = forward lean)
+        if (localPlummet && ut.rotationDeg[0] > -10 && kf.time >= (w.start + w.end) * 0.5) {
+          ut.rotationDeg[0] = -22;
+          lt.rotationDeg[0] = -16;
+          hd.rotationDeg[0] = 16;
           correctionsApplied++;
         }
       }
@@ -502,10 +502,10 @@ export function auditAndPolishPosesForPrompt(
         rl.rotationDeg[0] = Math.max(rl.rotationDeg[0], 50);
         fixed = true;
       }
-      if (ut.rotationDeg[0] < 36) {
-        lt.rotationDeg[0] = Math.max(lt.rotationDeg[0], 24);
-        ut.rotationDeg[0] = 46;
-        hd.rotationDeg[0] = -32;
+      if (ut.rotationDeg[0] > -34) {
+        lt.rotationDeg[0] = Math.min(lt.rotationDeg[0], -22);
+        ut.rotationDeg[0] = -44;
+        hd.rotationDeg[0] = 34;
         fixed = true;
       }
       // Ensure both arms drive down into the ground

@@ -868,6 +868,56 @@ function solveWorldFootPinIK(poses, side, targetSoleXZ, targetSoleY = 0, blendWe
     return Math.hypot(afterSole[0] - targetSoleXZ[0], afterSole[2] - targetSoleXZ[1]);
 }
 
+function solveHandGroundContactIK(poses, side, targetHandY = 0.08, massScale = 1.0) {
+    const upperName = `${side}UpperArm`;
+    const lowerName = `${side}LowerArm`;
+    let moved = false;
+
+    for (let iter = 0; iter < 3; iter++) {
+        const kin = computeR15Kinematics(poses, massScale);
+        const handPos = side === "Left" ? kin.leftHandPos : kin.rightHandPos;
+        const errY = targetHandY - handPos[1];
+        if (Math.abs(errY) < 0.02) break;
+
+        const curUpper = poses[upperName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+        const curLower = poses[lowerName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+        const uDeg = quatToEulerDeg(curUpper.quaternion);
+        const lDeg = quatToEulerDeg(curLower.quaternion);
+
+        // Measure exact FK sensitivity (dHandY / dUpperArmRx) so sign is ALWAYS correct
+        const probeDeg = 4;
+        const savedQ = poses[upperName]?.quaternion;
+        poses[upperName] = {
+            position: curUpper.position,
+            quaternion: eulerDegToQuat([clampNum(uDeg[0] + probeDeg, -145, 168), uDeg[1], uDeg[2]], "XYZ"),
+        };
+        const probeKin = computeR15Kinematics(poses, massScale);
+        const probeY = side === "Left" ? probeKin.leftHandPos[1] : probeKin.rightHandPos[1];
+        const dyPerDeg = (probeY - handPos[1]) / probeDeg;
+
+        if (Math.abs(dyPerDeg) > 0.002) {
+            const stepDeg = clampNum(errY / dyPerDeg, -26, 26);
+            const nextUpperX = clampNum(uDeg[0] + stepDeg, -145, 168);
+            const nextLowerX = errY > 0.02
+                ? clampNum(lDeg[0] + Math.min(10, errY * 14), 0, 138)
+                : clampNum(lDeg[0] - Math.min(8, Math.abs(errY) * 8), 8, 120);
+            poses[upperName] = {
+                position: curUpper.position,
+                quaternion: eulerDegToQuat([nextUpperX, uDeg[1], uDeg[2]], "XYZ"),
+            };
+            poses[lowerName] = {
+                position: curLower.position,
+                quaternion: eulerDegToQuat([nextLowerX, lDeg[1], lDeg[2]], "XYZ"),
+            };
+            moved = true;
+        } else {
+            poses[upperName] = { position: curUpper.position, quaternion: savedQ || curUpper.quaternion };
+            break;
+        }
+    }
+    return moved;
+}
+
 function applyVestibularHeadStabilization(poses, strength, airborne = false, massScale = 1.0) {
     if (strength <= 0.01) return;
     const kin = computeR15Kinematics(poses, massScale);
@@ -1351,6 +1401,9 @@ function finalizePhysicsReport(params) {
             frictionSlipFrames,
             activationTauSec: options.muscleActivationTau ?? 0.01,
             deactivationTauSec: options.muscleDeactivationTau ?? 0.04,
+            handGroundContacts: params.handGroundContacts ?? 0,
+            peakImpactKneeFlexDeg: round2(params.peakImpactKneeFlexDeg ?? 0),
+            cinemaUpgrade: "V6-HandIK-ImpactWave-Breathing",
         },
         ...(params.poseIntent ? { poseIntent: params.poseIntent } : {}),
         frames,
@@ -1759,16 +1812,17 @@ export function solvePhysicsAnimation(params) {
                 const env = Math.sin(uF * Math.PI);
                 targetFrames[k].aeroVel = aeroArc.vels[rel] ?? [0, 0, 0];
 
-                if (options.conserveAngularMomentum && tensors.length >= 3 && totalRate > 1e-4) {
-                    const tau = cumAxisRates[rel] / totalRate;
-                    const tauPos = tau * (origRootQuat.length - 1);
+                if (options.conserveAngularMomentum && tensors.length >= 3 && Number.isFinite(totalRate) && totalRate > 1e-4) {
+                    const rawTau = cumAxisRates[rel] / totalRate;
+                    const tau = Number.isFinite(rawTau) ? clampNum(rawTau, 0, 1) : uF;
+                    const tauPos = clampNum(tau * (origRootQuat.length - 1), 0, origRootQuat.length - 1);
                     const qLo = Math.floor(tauPos);
                     const qHi = Math.min(origRootQuat.length - 1, qLo + 1);
-                    targetFrames[k].poses.LowerTorso.quaternion = slerpQuat(
-                        origRootQuat[qLo],
-                        origRootQuat[qHi],
-                        tauPos - qLo
-                    );
+                    const qA = origRootQuat[qLo] || targetFrames[k].poses.LowerTorso.quaternion;
+                    const qB = origRootQuat[qHi] || qA;
+                    if (qA && qB) {
+                        targetFrames[k].poses.LowerTorso.quaternion = slerpQuat(qA, qB, tauPos - qLo);
+                    }
                 }
 
                 // Zero-angular-momentum limb coupling (FPS-independent smoothed angular impulse)
@@ -2114,8 +2168,9 @@ export function solvePhysicsAnimation(params) {
         }
     }
 
-    // --- Stage 2b: Multi-Frame Takeoff Anticipation + Kinetic-Energy Landing Cushion ---
+    // --- Stage 2b: Multi-Frame Takeoff Anticipation + Kinetic-Energy Landing Cushion + Knee-Flexion Wave ---
     const landingCushion = clampNum(options.landingCushion ?? 0.78, 0, 1.3);
+    let peakImpactKneeFlexDeg = 0;
     if (integratedPoses.length >= 4) {
         if (options.anticipationAmount > 0.04) {
             const rampFrames = Math.max(2, Math.round(fps * 0.14));
@@ -2136,7 +2191,7 @@ export function solvePhysicsAnimation(params) {
         }
 
         if (landingCushion > 0.01) {
-            let cushionOffset = 0, cushionVel = 0, pitchOffsetDeg = 0;
+            let cushionOffset = 0, cushionVel = 0, pitchOffsetDeg = 0, kneeFlexOffsetDeg = 0;
             const vyWin = Math.max(1, Math.round(fps * 0.03));
             for (let i = 1; i < integratedPoses.length; i++) {
                 const wasAir = targetFrames[i - 1].airborne;
@@ -2154,6 +2209,11 @@ export function solvePhysicsAnimation(params) {
                             pitchOffsetDeg,
                             clampNum(impactVy * 1.1 * landingCushion * massImpulseGain, 0, 16)
                         );
+                        // Real kinetic knee-flexion shock absorption (distal recoil into hips/knees)
+                        kneeFlexOffsetDeg = Math.max(
+                            kneeFlexOffsetDeg,
+                            clampNum(impactVy * 1.35 * landingCushion * massImpulseGain, 0, 26)
+                        );
                     }
                 }
                 const cK = 148 * invMassSqrt;
@@ -2161,11 +2221,27 @@ export function solvePhysicsAnimation(params) {
                 cushionVel += (-cK * cushionOffset - cC * cushionVel) * frameDt;
                 cushionOffset = clampNum(cushionOffset + cushionVel * frameDt, -0.58, 0.06);
                 pitchOffsetDeg *= Math.exp(-8.5 * frameDt);
+                kneeFlexOffsetDeg *= Math.exp(-7.2 * frameDt);
 
-                if (!isAir && Math.abs(cushionOffset) > 0.003) {
+                if (!isAir && (Math.abs(cushionOffset) > 0.003 || kneeFlexOffsetDeg > 0.4)) {
                     integratedPoses[i].LowerTorso.position[1] += cushionOffset;
                     const uDeg = quatToEulerDeg(integratedPoses[i].UpperTorso.quaternion);
                     integratedPoses[i].UpperTorso.quaternion = eulerDegToQuat([uDeg[0] + pitchOffsetDeg, uDeg[1], uDeg[2]], "XYZ");
+                    if (kneeFlexOffsetDeg > 0.4) {
+                        peakImpactKneeFlexDeg = Math.max(peakImpactKneeFlexDeg, kneeFlexOffsetDeg);
+                        for (const side of ["Left", "Right"]) {
+                            const ul = quatToEulerDeg(integratedPoses[i][`${side}UpperLeg`].quaternion);
+                            const ll = quatToEulerDeg(integratedPoses[i][`${side}LowerLeg`].quaternion);
+                            integratedPoses[i][`${side}UpperLeg`].quaternion = eulerDegToQuat(
+                                [clampNum(ul[0] + kneeFlexOffsetDeg * 0.52, -110, 125), ul[1], ul[2]],
+                                "XYZ"
+                            );
+                            integratedPoses[i][`${side}LowerLeg`].quaternion = eulerDegToQuat(
+                                [clampNum(ll[0] - kneeFlexOffsetDeg, -138, 0), ll[1], ll[2]],
+                                "XYZ"
+                            );
+                        }
+                    }
                     if (pitchOffsetDeg > 2) {
                         const flare = Math.min(16, pitchOffsetDeg * 0.85);
                         const la = quatToEulerDeg(integratedPoses[i].LeftUpperArm.quaternion);
@@ -2178,8 +2254,8 @@ export function solvePhysicsAnimation(params) {
         }
     }
 
-    // --- Stage 3: ZMP Balance + Counter-Torque + Coupled 2-Pass Foot Pin IK + Safe Floor Guard ---
-    let floorPenetrationsPrevented = 0, balanceDegSum = 0, balanceSamples = 0;
+    // --- Stage 3: ZMP Balance + Counter-Torque + Coupled 2-Pass Foot/Hand Pin IK + Alive Breathing ---
+    let floorPenetrationsPrevented = 0, handGroundContacts = 0, balanceDegSum = 0, balanceSamples = 0;
     let leftAnchorXZ = null, leftAnchorRawStartXZ = null;
     let rightAnchorXZ = null, rightAnchorRawStartXZ = null;
     let prevBalShiftX = 0, prevBalShiftZ = 0, prevBalLeanX = 0, prevBalLeanZ = 0;
@@ -2424,6 +2500,40 @@ export function solvePhysicsAnimation(params) {
             }
         }
 
+        // Hand Ground-Contact IK & zero-clipping guard for fist slams / vaults / crawls
+        if (options.groundSnap && !meta.airborne) {
+            const kinH = computeR15Kinematics(poses, massScale);
+            if (meta.leftHandPinned && kinH.leftHandPos[1] <= 1.85) {
+                if (solveHandGroundContactIK(poses, "Left", 0.08, massScale)) handGroundContacts++;
+            } else if (kinH.leftHandPos[1] < 0.06) {
+                if (solveHandGroundContactIK(poses, "Left", 0.08, massScale)) {
+                    handGroundContacts++;
+                    floorPenetrationsPrevented++;
+                }
+            }
+            if (meta.rightHandPinned && kinH.rightHandPos[1] <= 1.85) {
+                if (solveHandGroundContactIK(poses, "Right", 0.08, massScale)) handGroundContacts++;
+            } else if (kinH.rightHandPos[1] < 0.06) {
+                if (solveHandGroundContactIK(poses, "Right", 0.08, massScale)) {
+                    handGroundContacts++;
+                    floorPenetrationsPrevented++;
+                }
+            }
+        }
+
+        // Subtle alive thoracic breathing micro-wave on calm grounded stances
+        if (!meta.airborne && !meta.teleport && !meta.leftHandPinned && !meta.rightHandPinned) {
+            const breathPhase = meta.time * Math.PI * 2 * 0.28;
+            const breathPitch = Math.sin(breathPhase) * 1.15;
+            const breathShoulder = Math.sin(breathPhase + 0.4) * 0.55;
+            const uBreath = quatToEulerDeg(poses.UpperTorso.quaternion);
+            poses.UpperTorso.quaternion = eulerDegToQuat([uBreath[0] + breathPitch, uBreath[1], uBreath[2]], "XYZ");
+            const laB = quatToEulerDeg(poses.LeftUpperArm.quaternion);
+            const raB = quatToEulerDeg(poses.RightUpperArm.quaternion);
+            poses.LeftUpperArm.quaternion = eulerDegToQuat([laB[0], laB[1], laB[2] - breathShoulder], "XYZ");
+            poses.RightUpperArm.quaternion = eulerDegToQuat([raB[0], raB[1], raB[2] + breathShoulder], "XYZ");
+        }
+
         const finalKin = computeR15Kinematics(poses, massScale);
         const leftF = !meta.airborne && finalKin.leftFootMinY <= 0.18;
         const rightF = !meta.airborne && finalKin.rightFootMinY <= 0.18;
@@ -2470,6 +2580,8 @@ export function solvePhysicsAnimation(params) {
         comBalanceCorrectionAvgDeg,
         peakSpinRatio,
         midAirFrames,
+        handGroundContacts,
+        peakImpactKneeFlexDeg,
         poseIntent: poseIntentReport,
     });
 
