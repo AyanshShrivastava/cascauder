@@ -142,6 +142,9 @@
               <polyline points="12 5 19 12 12 19" />
             </svg>
           </button>
+          <button id="btn-open-lab-welcome" class="btn btn-secondary btn-xl" type="button">
+            Open Physics Lab
+          </button>
         </div>
 
         <div class="welcome-divider"></div>
@@ -173,56 +176,27 @@
     </main>
 
     <!-- ================================================================
-         SCREEN 2: Gemini API Key Setup
+         SCREEN 2: Gemini Model Selection
          ================================================================ -->
     <main id="screen-apikey" class="onboarding-screen hidden">
       <div class="auth-card">
         <div class="auth-header">
-          <h1 class="auth-title">Connect your Gemini API key</h1>
+          <h1 class="auth-title">Choose your Gemini model</h1>
           <p class="auth-copy">
-            We'd love to help bring your animations to life. To understand your motion descriptions and draft expressive base poses, please enter your Gemini API key below.
+            AnimAi uses the server's attached Gemini connection automatically. Pick which text model drafts your character poses below.
           </p>
         </div>
 
-        <a
-          class="key-link-row"
-          href="https://aistudio.google.com/apikey"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <span>Need a key? Get a free Gemini API key from Google AI Studio</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-            <polyline points="15 3 21 3 21 9" />
-            <line x1="10" y1="14" x2="21" y2="3" />
-          </svg>
-        </a>
-
         <form id="apikey-form" class="auth-form" autocomplete="off">
-          <label class="field">
-            <span class="field-label">Gemini API key</span>
-            <div class="input-with-btn">
-              <input
-                id="setup-key-input"
-                class="input mono-input"
-                type="password"
-                placeholder="AIza..."
-                spellcheck="false"
-                autocomplete="off"
-              />
-              <button id="btn-toggle-key-vis" class="btn btn-secondary btn-sm" type="button">Show</button>
-            </div>
-          </label>
-
           <div class="field">
             <div class="field-label-row">
-              <label class="field-label" for="setup-model-select">Model (free tier)</label>
-              <button id="btn-refresh-models" class="field-action-btn" type="button" title="Fetch all live generateContent models available to your API key">
+              <label class="field-label" for="setup-model-select">Model</label>
+              <button id="btn-refresh-models" class="field-action-btn" type="button" title="Fetch all live compatible text models from the server">
                 Refresh live list
               </button>
             </div>
             <select id="setup-model-select" class="select">
-              <optgroup label="Gemini (Free tier)">
+              <optgroup label="Gemini">
                 <option value="gemini-helium" selected>Gemini Helium (Recommended)</option>
                 <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
@@ -230,7 +204,7 @@
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest)</option>
                 <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
               </optgroup>
-              <optgroup label="Gemma Open Models (Free tier)">
+              <optgroup label="Gemma Open Models">
                 <option value="gemma-4-31b-it">Gemma 4 31B</option>
                 <option value="gemma-4-26b-a4b-it">Gemma 4 26B A4B (MoE)</option>
                 <option value="gemma-3-27b-it">Gemma 3 27B</option>
@@ -240,7 +214,7 @@
           </div>
 
           <p class="privacy-copy">
-            Only active free-tier Gemini models are listed. Your key is saved strictly inside this browser's local storage so AnimAi remembers you on future visits, and is sent directly from your browser to Google's Gemini API.
+            Your selected model preference is remembered in this browser. All Gemini requests run on the server automatically.
           </p>
 
           <div id="apikey-error" class="inline-notice error hidden" role="alert"></div>
@@ -249,11 +223,6 @@
             <button id="btn-save-apikey" class="btn btn-primary btn-full btn-lg" type="submit">
               Save &amp; open studio
             </button>
-            <div class="auth-secondary-row">
-              <button id="btn-clear-apikey" class="btn btn-ghost btn-sm hidden" type="button">
-                Remove saved key
-              </button>
-            </div>
           </div>
         </form>
       </div>
@@ -268,9 +237,10 @@
       <!-- Left General Sidebar -->
       <aside id="sidebar" class="sidebar" aria-label="Studio sidebar">
         <div class="sidebar-top">
-          <div class="mode-switch" role="tablist" aria-label="Workspace mode">
+          <div class="mode-switch mode-switch-3" role="tablist" aria-label="Workspace mode">
             <button id="btn-mode-compose" class="mode-switch-btn active" type="button" role="tab" aria-selected="true">AI Prompt</button>
             <button id="btn-mode-studio" class="mode-switch-btn" type="button" role="tab" aria-selected="false">Pose Studio</button>
+            <button id="btn-mode-lab" class="mode-switch-btn" type="button" role="tab" aria-selected="false">Physics Lab</button>
           </div>
           <button id="btn-new-session" class="btn btn-primary btn-full" type="button">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
@@ -313,8 +283,8 @@
             <span id="guides-state" class="util-value">On</span>
           </button>
           <button id="btn-manage-key" class="sidebar-util-btn" type="button">
-            <span>Gemini API key</span>
-            <span id="sidebar-key-state" class="util-value">Not set</span>
+            <span>Gemini model</span>
+            <span id="sidebar-key-state" class="util-value">gemini-helium</span>
           </button>
         </div>
       </aside>
@@ -960,6 +930,176 @@
                 </div>
               </div>
             </aside>
+          </div>
+        </section>
+
+        <!-- View D: Deterministic Multi-Character Physics & Video Lab -->
+        <section id="view-lab" class="lab-view hidden">
+          <div class="preview-topbar">
+            <div class="preview-title-group">
+              <h1 class="lab-title">Physics &amp; Interaction Lab</h1>
+              <div class="preview-meta tabular">
+                <span id="lab-scenario-cat">Two-Character Suite</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span id="lab-scenario-desc">100% deterministic rigid-body, capsule collision &amp; aerodynamics engine</span>
+              </div>
+            </div>
+            <div class="preview-tools">
+              <div class="segmented" role="group" aria-label="Lab camera angle">
+                <button class="seg-btn active" type="button" data-lab-cam="three_quarter">3/4</button>
+                <button class="seg-btn" type="button" data-lab-cam="front">Front</button>
+                <button class="seg-btn" type="button" data-lab-cam="side">Side</button>
+                <button class="seg-btn" type="button" data-lab-cam="full_body">Full Body</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-subtabs" role="tablist" aria-label="Physics lab mode">
+            <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-lab-tab="two_char">Two-Char Lab (20)</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-lab-tab="coordinator">Two-Char Coordinator</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-lab-tab="original">Original 30 Suite</button>
+          </div>
+
+          <!-- Two-Character Pose & Interaction Coordinator Panel -->
+          <div id="lab-coordinator-panel" class="stage-card lab-coord-card hidden">
+            <div class="lab-coord-grid">
+              <fieldset class="lab-coord-box">
+                <legend>Character A <span class="lab-chip lab-chip-a">Classic</span></legend>
+                <div class="lab-coord-fields">
+                  <label>Start Pose<select id="coord-a-start-pose" class="select select-compact"></select></label>
+                  <label>End Pose<select id="coord-a-end-pose" class="select select-compact"></select></label>
+                  <label>Mass (kg)<input id="coord-a-mass" class="input input-compact tabular" type="number" min="30" max="160" step="1" value="75" /></label>
+                  <label>Scale<input id="coord-a-scale" class="input input-compact tabular" type="number" min="0.65" max="1.5" step="0.05" value="1.0" /></label>
+                  <label>Mode<select id="coord-a-mode" class="select select-compact"><option value="ground">Ground</option><option value="airborne">Airborne</option></select></label>
+                  <label>Launch Vy<input id="coord-a-vy" class="input input-compact tabular" type="number" min="0" max="28" step="1" value="0" /></label>
+                  <label>Start X<input id="coord-a-sx" class="input input-compact tabular" type="number" min="-14" max="14" step="0.5" value="-5" /></label>
+                  <label>Start Z<input id="coord-a-sz" class="input input-compact tabular" type="number" min="-10" max="10" step="0.5" value="0" /></label>
+                  <label>End X<input id="coord-a-ex" class="input input-compact tabular" type="number" min="-14" max="14" step="0.5" value="4" /></label>
+                  <label>End Z<input id="coord-a-ez" class="input input-compact tabular" type="number" min="-10" max="10" step="0.5" value="0" /></label>
+                </div>
+              </fieldset>
+
+              <fieldset class="lab-coord-box">
+                <legend>Character B <span class="lab-chip lab-chip-b">Emerald</span></legend>
+                <div class="lab-coord-fields">
+                  <label>Start Pose<select id="coord-b-start-pose" class="select select-compact"></select></label>
+                  <label>End Pose<select id="coord-b-end-pose" class="select select-compact"></select></label>
+                  <label>Mass (kg)<input id="coord-b-mass" class="input input-compact tabular" type="number" min="30" max="160" step="1" value="65" /></label>
+                  <label>Scale<input id="coord-b-scale" class="input input-compact tabular" type="number" min="0.65" max="1.5" step="0.05" value="0.92" /></label>
+                  <label>Mode<select id="coord-b-mode" class="select select-compact"><option value="ground">Ground</option><option value="airborne">Airborne</option></select></label>
+                  <label>Launch Vy<input id="coord-b-vy" class="input input-compact tabular" type="number" min="0" max="28" step="1" value="0" /></label>
+                  <label>Start X<input id="coord-b-sx" class="input input-compact tabular" type="number" min="-14" max="14" step="0.5" value="5" /></label>
+                  <label>Start Z<input id="coord-b-sz" class="input input-compact tabular" type="number" min="-10" max="10" step="0.5" value="0" /></label>
+                  <label>End X<input id="coord-b-ex" class="input input-compact tabular" type="number" min="-14" max="14" step="0.5" value="-4" /></label>
+                  <label>End Z<input id="coord-b-ez" class="input input-compact tabular" type="number" min="-10" max="10" step="0.5" value="0" /></label>
+                </div>
+              </fieldset>
+            </div>
+
+            <div class="lab-coord-bar">
+              <label>Interaction
+                <select id="coord-interaction" class="select select-compact">
+                  <option value="collision" selected>Collision (Impulse)</option>
+                  <option value="push">Push (Compressive Constraint)</option>
+                  <option value="pull">Pull (Tensile Constraint)</option>
+                  <option value="grab">Grab / Clinch (Bilateral)</option>
+                  <option value="none">Uncoupled (Pass Through)</option>
+                </select>
+              </label>
+              <label>Duration (s)
+                <input id="coord-duration" class="input input-compact tabular" type="number" min="0.8" max="6.0" step="0.2" value="2.2" />
+              </label>
+              <button id="btn-coord-solve" class="btn btn-primary btn-sm" type="button">Plan &amp; Solve Interaction</button>
+              <button id="btn-coord-record" class="btn btn-secondary btn-sm" type="button">Record Comparison (.webm)</button>
+              <button id="btn-coord-export" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+            </div>
+            <div id="coord-summary" class="lab-fr-banner tabular hidden"></div>
+          </div>
+
+          <div class="stage-card">
+            <div class="lab-toolbar">
+              <select id="lab-scenario-select" class="select lab-scenario-select" aria-label="Physics scenario"></select>
+              <div class="lab-transport">
+                <button id="btn-lab-play" class="btn btn-primary btn-sm" type="button">Pause</button>
+                <button id="btn-lab-restart" class="btn btn-secondary btn-sm" type="button">Restart</button>
+                <select id="lab-speed-select" class="select select-compact tabular" aria-label="Lab playback speed">
+                  <option value="0.1">0.1× slow-mo</option>
+                  <option value="0.25">0.25×</option>
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1.0×</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="lab-viewport" class="three-viewport lab-viewport">
+              <canvas id="lab-canvas" aria-label="Interactive multi-character physics simulation viewport"></canvas>
+              <div class="viewport-hint" aria-hidden="true">Drag to orbit · Scroll to zoom · Real-time 120 Hz solver</div>
+            </div>
+
+            <div class="lab-overlays-bar">
+              <span class="sidebar-label">Overlays</span>
+              <label class="ap-check"><input id="lab-ov-com" type="checkbox" checked /><span>CoM &amp; Trail</span></label>
+              <label class="ap-check"><input id="lab-ov-vel" type="checkbox" checked /><span>Velocity</span></label>
+              <label class="ap-check"><input id="lab-ov-omega" type="checkbox" checked /><span>Angular ω</span></label>
+              <label class="ap-check"><input id="lab-ov-contacts" type="checkbox" checked /><span>Contacts</span></label>
+              <label class="ap-check"><input id="lab-ov-impulses" type="checkbox" checked /><span>Impulses</span></label>
+              <label class="ap-check"><input id="lab-ov-capsules" type="checkbox" /><span>Capsules</span></label>
+              <label class="ap-check"><input id="lab-ov-ghost" type="checkbox" checked /><span>Before Ghost</span></label>
+            </div>
+
+            <div class="physics-strip lab-telemetry-strip tabular">
+              <div class="phys-metric"><span>Time</span><strong id="lab-stat-time">0.00 / 0.00s</strong></div>
+              <div class="phys-metric"><span>Contacts</span><strong id="lab-stat-contacts">0</strong></div>
+              <div class="phys-metric"><span>Max pen</span><strong id="lab-stat-pen">0.000 st</strong></div>
+              <div class="phys-metric"><span>Energy</span><strong id="lab-stat-energy">0 J</strong></div>
+              <div class="phys-metric"><span>Dissipated</span><strong id="lab-stat-diss">0 J</strong></div>
+              <div class="phys-metric"><span>|L|</span><strong id="lab-stat-angmom">0 N·m·s</strong></div>
+              <div class="phys-metric"><span>Drag A</span><strong id="lab-stat-area">0.00 m²</strong></div>
+              <div class="phys-metric"><span>Drag F</span><strong id="lab-stat-drag">0.0 N</strong></div>
+              <div class="phys-metric"><span>Substeps</span><strong id="lab-stat-sub">1</strong></div>
+              <div class="phys-metric"><span>|ω|</span><strong id="lab-stat-omega">0.0 rad/s</strong></div>
+            </div>
+          </div>
+
+          <div class="action-panel lab-actions-panel">
+            <div class="action-panel-btns lab-action-btns">
+              <button id="btn-lab-run-tests" class="btn btn-primary" type="button">Run All 20 Two-Char Tests</button>
+              <button id="btn-lab-record-one" class="btn btn-secondary" type="button">Record Current Video (.webm)</button>
+              <button id="btn-lab-record-batch" class="btn btn-secondary" type="button">Record Batch (6 Featured)</button>
+              <button id="btn-lab-export-report" class="btn btn-ghost" type="button">Export JSON Report</button>
+            </div>
+            <div id="lab-record-status" class="lab-record-status hidden" role="status" aria-live="polite"></div>
+          </div>
+
+          <div id="lab-audit-section" class="stage-card lab-audit-card hidden">
+            <div class="lab-section-head">
+              <h2>Verification Audit (30 Scenarios + Frame-Rate Independence)</h2>
+              <div id="lab-audit-summary" class="lab-audit-summary tabular"></div>
+            </div>
+            <div id="lab-fr-summary" class="lab-fr-banner tabular"></div>
+            <div class="lab-table-wrap">
+              <table class="lab-table tabular">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Scenario</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Key Metrics</th>
+                    <th>Checks &amp; Energy Note</th>
+                  </tr>
+                </thead>
+                <tbody id="lab-audit-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="lab-gallery-section" class="stage-card lab-gallery-card hidden">
+            <div class="lab-section-head">
+              <h2>Recorded Simulation Videos &amp; Keyframes</h2>
+              <span class="preview-meta">Real WebGL canvas captures via MediaRecorder (.webm) + PNG snapshots</span>
+            </div>
+            <div id="lab-video-gallery" class="lab-video-gallery"></div>
           </div>
         </section>
       </main>

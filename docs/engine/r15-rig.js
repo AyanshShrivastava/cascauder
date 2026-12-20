@@ -160,7 +160,34 @@ function addJointOrb(parent, radius = 0.14) {
  * Builds a properly proportioned Roblox R15 rig (standing ~4.8 studs tall, feet flush at y = 0).
  * Color-coded Left (blue/cyan) vs Right (orange/crimson) + bright visor (-Z forward) for vision clarity.
  */
-export function createR15Rig() {
+const RIG_PALETTES = {
+  classic: {
+    lowerTorso: 0x64748b, upperTorso: 0x94a3b8, chest: 0xe2e8f0, head: 0xe2e8f0, visor: 0x22d3ee, visorEmissive: 0x06b6d4,
+    lUpperArm: 0x38bdf8, lLowerArm: 0x0284c7, lHand: 0xbae6fd,
+    rUpperArm: 0xfb923c, rLowerArm: 0xea580c, rHand: 0xfed7aa,
+    lUpperLeg: 0x3b82f6, lLowerLeg: 0x1d4ed8, lFoot: 0x93c5fd,
+    rUpperLeg: 0xf43f5e, rLowerLeg: 0xbe123c, rFoot: 0xfda4af,
+  },
+  emerald: {
+    lowerTorso: 0x3f6212, upperTorso: 0x65a30d, chest: 0xecfccb, head: 0xe2e8f0, visor: 0x34d399, visorEmissive: 0x059669,
+    lUpperArm: 0x10b981, lLowerArm: 0x047857, lHand: 0xa7f3d0,
+    rUpperArm: 0xfacc15, rLowerArm: 0xca8a04, rHand: 0xfef08a,
+    lUpperLeg: 0x14b8a6, lLowerLeg: 0x0f766e, lFoot: 0x99f6e4,
+    rUpperLeg: 0x84cc16, rLowerLeg: 0x4d7c0f, rFoot: 0xd9f99d,
+  },
+  violet: {
+    lowerTorso: 0x4c1d95, upperTorso: 0x7c3aed, chest: 0xede9fe, head: 0xe2e8f0, visor: 0xe879f9, visorEmissive: 0xc026d3,
+    lUpperArm: 0xa855f7, lLowerArm: 0x7e22ce, lHand: 0xe9d5ff,
+    rUpperArm: 0xf472b6, rLowerArm: 0xdb2777, rHand: 0xfbcfe8,
+    lUpperLeg: 0x6366f1, lLowerLeg: 0x4338ca, lFoot: 0xc7d2fe,
+    rUpperLeg: 0xec4899, rLowerLeg: 0xbe185d, rFoot: 0xf9a8d4,
+  },
+};
+
+export function createR15Rig(paletteKey = "classic") {
+  const pal = typeof paletteKey === "string"
+    ? (RIG_PALETTES[paletteKey] || RIG_PALETTES.classic)
+    : { ...RIG_PALETTES.classic, ...paletteKey };
   const root = new THREE.Group();
   const joints = {};
 
@@ -176,23 +203,23 @@ export function createR15Rig() {
 
   const humanoidRootPart = makeJoint("HumanoidRootPart", root, [0, 0, 0]);
   const lowerTorso = makeJoint("LowerTorso", humanoidRootPart, [0, 2.25, 0]);
-  addBoxMesh(lowerTorso, [1.8, 0.4, 1.0], [0, 0, 0], 0x64748b);
+  addBoxMesh(lowerTorso, [1.8, 0.4, 1.0], [0, 0, 0], pal.lowerTorso);
 
   const upperTorso = makeJoint("UpperTorso", lowerTorso, [0, 0.2, 0]);
   addJointOrb(upperTorso, 0.18);
-  addBoxMesh(upperTorso, [2.0, 1.2, 1.0], [0, 0.6, 0], 0x94a3b8);
+  addBoxMesh(upperTorso, [2.0, 1.2, 1.0], [0, 0.6, 0], pal.upperTorso);
   // Front chest indicator stripe (-Z)
-  addBoxMesh(upperTorso, [1.1, 0.22, 0.08], [0, 0.72, -0.52], 0xe2e8f0);
+  addBoxMesh(upperTorso, [1.1, 0.22, 0.08], [0, 0.72, -0.52], pal.chest);
 
   const head = makeJoint("Head", upperTorso, [0, 1.2, 0]);
   addJointOrb(head, 0.16);
-  addBoxMesh(head, [1.12, 1.08, 1.12], [0, 0.54, 0], 0xe2e8f0);
+  addBoxMesh(head, [1.12, 1.08, 1.12], [0, 0.54, 0], pal.head);
   // Glowing front visor (-Z) + eyes so facing direction is unmistakable
   const visor = new THREE.Mesh(
     new THREE.BoxGeometry(0.86, 0.28, 0.12),
     new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
+      color: pal.visor,
+      emissive: pal.visorEmissive,
       emissiveIntensity: 0.75,
       roughness: 0.2,
     })
@@ -200,57 +227,57 @@ export function createR15Rig() {
   visor.position.set(0, 0.6, -0.56);
   head.add(visor);
 
-  // Left Arm (-X) — Cyan / Sky Blue family
+  // Left Arm (-X)
   const leftUpperArm = makeJoint("LeftUpperArm", upperTorso, [-1.45, 1.0, 0]);
   addJointOrb(leftUpperArm, 0.17);
-  addBoxMesh(leftUpperArm, [0.84, 0.9, 0.84], [0, -0.45, 0], 0x38bdf8);
+  addBoxMesh(leftUpperArm, [0.84, 0.9, 0.84], [0, -0.45, 0], pal.lUpperArm);
 
   const leftLowerArm = makeJoint("LeftLowerArm", leftUpperArm, [0, -0.9, 0]);
   addJointOrb(leftLowerArm, 0.14);
-  addBoxMesh(leftLowerArm, [0.76, 0.84, 0.76], [0, -0.42, 0], 0x0284c7);
+  addBoxMesh(leftLowerArm, [0.76, 0.84, 0.76], [0, -0.42, 0], pal.lLowerArm);
 
   const leftHand = makeJoint("LeftHand", leftLowerArm, [0, -0.84, 0]);
   addJointOrb(leftHand, 0.12);
-  addBoxMesh(leftHand, [0.72, 0.36, 0.72], [0, -0.18, 0], 0xbae6fd);
+  addBoxMesh(leftHand, [0.72, 0.36, 0.72], [0, -0.18, 0], pal.lHand);
 
-  // Right Arm (+X) — Warm Orange / Amber family
+  // Right Arm (+X)
   const rightUpperArm = makeJoint("RightUpperArm", upperTorso, [1.45, 1.0, 0]);
   addJointOrb(rightUpperArm, 0.17);
-  addBoxMesh(rightUpperArm, [0.84, 0.9, 0.84], [0, -0.45, 0], 0xfb923c);
+  addBoxMesh(rightUpperArm, [0.84, 0.9, 0.84], [0, -0.45, 0], pal.rUpperArm);
 
   const rightLowerArm = makeJoint("RightLowerArm", rightUpperArm, [0, -0.9, 0]);
   addJointOrb(rightLowerArm, 0.14);
-  addBoxMesh(rightLowerArm, [0.76, 0.84, 0.76], [0, -0.42, 0], 0xea580c);
+  addBoxMesh(rightLowerArm, [0.76, 0.84, 0.76], [0, -0.42, 0], pal.rLowerArm);
 
   const rightHand = makeJoint("RightHand", rightLowerArm, [0, -0.84, 0]);
   addJointOrb(rightHand, 0.12);
-  addBoxMesh(rightHand, [0.72, 0.36, 0.72], [0, -0.18, 0], 0xfed7aa);
+  addBoxMesh(rightHand, [0.72, 0.36, 0.72], [0, -0.18, 0], pal.rHand);
 
-  // Left Leg (-X) — Deep Blue family
+  // Left Leg (-X)
   const leftUpperLeg = makeJoint("LeftUpperLeg", lowerTorso, [-0.48, -0.2, 0]);
   addJointOrb(leftUpperLeg, 0.16);
-  addBoxMesh(leftUpperLeg, [0.88, 0.96, 0.88], [0, -0.48, 0], 0x3b82f6);
+  addBoxMesh(leftUpperLeg, [0.88, 0.96, 0.88], [0, -0.48, 0], pal.lUpperLeg);
 
   const leftLowerLeg = makeJoint("LeftLowerLeg", leftUpperLeg, [0, -0.96, 0]);
   addJointOrb(leftLowerLeg, 0.14);
-  addBoxMesh(leftLowerLeg, [0.82, 0.88, 0.82], [0, -0.44, 0], 0x1d4ed8);
+  addBoxMesh(leftLowerLeg, [0.82, 0.88, 0.82], [0, -0.44, 0], pal.lLowerLeg);
 
   const leftFoot = makeJoint("LeftFoot", leftLowerLeg, [0, -0.88, 0]);
   addJointOrb(leftFoot, 0.12);
-  addBoxMesh(leftFoot, [0.84, 0.21, 1.06], [0, -0.105, -0.09], 0x93c5fd);
+  addBoxMesh(leftFoot, [0.84, 0.21, 1.06], [0, -0.105, -0.09], pal.lFoot);
 
-  // Right Leg (+X) — Crimson / Rose family
+  // Right Leg (+X)
   const rightUpperLeg = makeJoint("RightUpperLeg", lowerTorso, [0.48, -0.2, 0]);
   addJointOrb(rightUpperLeg, 0.16);
-  addBoxMesh(rightUpperLeg, [0.88, 0.96, 0.88], [0, -0.48, 0], 0xf43f5e);
+  addBoxMesh(rightUpperLeg, [0.88, 0.96, 0.88], [0, -0.48, 0], pal.rUpperLeg);
 
   const rightLowerLeg = makeJoint("RightLowerLeg", rightUpperLeg, [0, -0.96, 0]);
   addJointOrb(rightLowerLeg, 0.14);
-  addBoxMesh(rightLowerLeg, [0.82, 0.88, 0.82], [0, -0.44, 0], 0xbe123c);
+  addBoxMesh(rightLowerLeg, [0.82, 0.88, 0.82], [0, -0.44, 0], pal.rLowerLeg);
 
   const rightFoot = makeJoint("RightFoot", rightLowerLeg, [0, -0.88, 0]);
   addJointOrb(rightFoot, 0.12);
-  addBoxMesh(rightFoot, [0.84, 0.21, 1.06], [0, -0.105, -0.09], 0xfda4af);
+  addBoxMesh(rightFoot, [0.84, 0.21, 1.06], [0, -0.105, -0.09], pal.rFoot);
 
   return {
     root,

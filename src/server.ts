@@ -3,6 +3,7 @@ import http from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type Request, type Response } from "express";
+import { createGeminiRouter } from "./gemini.js";
 import { createVisionMcpRouter } from "./mcp.js";
 import { PreviewerStore } from "./store.js";
 import {
@@ -120,6 +121,7 @@ export async function startPreviewerServer(
   const threeDir = resolve(projectRoot, "node_modules", "three");
   app.use("/vendor/three", express.static(threeDir));
   app.use("/shared", express.static(resolveSharedDir()));
+  app.use(createGeminiRouter());
 
   app.get("/api/health", (_req, res) => {
     res.json({

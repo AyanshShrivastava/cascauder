@@ -493,16 +493,24 @@ export function repairBlockingPoses(blockingPoses, physicsOpts = {}) {
         if (!isAir) {
             const kin = computeR15Kinematics(buildPoseMapFromBlocking({ ...kf, poses: nextPoses }), massScale);
             const minFoot = Math.min(kin.leftFootMinY, kin.rightFootMinY);
-            if (minFoot < -0.06) {
-                const lift = Math.min(1.2, -minFoot + 0.01);
+            if (minFoot < -0.06 || (minFoot > 0.16 && minFoot < 1.25)) {
+                const adjust = minFoot < -0.06
+                    ? Math.min(1.2, -minFoot + 0.01)
+                    : -Math.min(1.2, minFoot - 0.01);
                 let lt = nextPoses.find((p) => p.joint === "LowerTorso");
                 if (!lt) {
                     lt = { joint: "LowerTorso", position: [0, 0, 0], rotationDeg: [0, 0, 0], easingStyle: "CubicV2", easingDirection: "InOut" };
                     nextPoses.unshift(lt);
                 }
                 const pos = Array.isArray(lt.position) ? [...lt.position] : [0, 0, 0];
-                pos[1] = Math.round((pos[1] + lift) * 100) / 100;
+                pos[1] = Math.round((pos[1] + adjust) * 100) / 100;
                 lt.position = pos;
+                fixes++;
+            }
+        } else {
+            const lt = nextPoses.find((p) => p.joint === "LowerTorso");
+            if (lt && Array.isArray(lt.position) && lt.position[1] > 4.2) {
+                lt.position = [lt.position[0], 4.2, lt.position[2]];
                 fixes++;
             }
         }

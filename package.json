@@ -15,6 +15,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@google/genai": "^2.4.0",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "express": "^5.1.0",
     "playwright-core": "^1.52.0",

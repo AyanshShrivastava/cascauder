@@ -1,0 +1,8 @@
+{
+  "name": "AnimAi — AI-Assisted 3D R15 Animation Studio",
+  "description": "AnimAi turns natural language into physics-solved 3D R15 animations using Gemini pose drafting, the Cascauder physics solver, live Three.js preview, and instant .fbx export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

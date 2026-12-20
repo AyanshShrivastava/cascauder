@@ -30,18 +30,27 @@ import {
   solvePhysicsAnimation,
 } from "./engine/physics-solver.js";
 import {
-  GEMINI_POSE_TOOLS,
-  dispatchGeminiPoseTool,
   executeValidateR15Poses,
   repairBlockingPoses,
 } from "./engine/pose-tools.js";
 import { generateFbxAscii } from "./engine/fbx-exporter.js";
+import {
+  PhysicsVideoLab,
+  TEST_SCENARIOS,
+  TWO_CHAR_SCENARIOS,
+  runAllScenarios,
+  runAllTwoCharScenarios,
+} from "./engine/video-lab.js";
+import {
+  POSE_PRESETS,
+  POSE_PRESET_KEYS,
+  coordinateTwoCharacterInteraction,
+} from "./engine/two-char-coordinator.js";
 
 /* ==========================================================================
    1. Storage Keys, Mood Profiles & Constants
    ========================================================================== */
 
-const KEY_STORAGE = "animai_gemini_api_key";
 const MODEL_STORAGE = "animai_gemini_model";
 const THEME_STORAGE = "animai_theme";
 const SESSIONS_STORAGE = "animai_saved_sessions_v1";
@@ -285,20 +294,19 @@ const dom = {
 
   // Welcome
   btnGetStarted: $("btn-get-started"),
+  btnOpenLabWelcome: $("btn-open-lab-welcome"),
 
-  // API Key Setup
+  // Model Settings
   apikeyForm: $("apikey-form"),
-  setupKeyInput: $("setup-key-input"),
-  btnToggleKeyVis: $("btn-toggle-key-vis"),
   setupModelSelect: $("setup-model-select"),
   btnRefreshModels: $("btn-refresh-models"),
   apikeyError: $("apikey-error"),
   btnSaveApiKey: $("btn-save-apikey"),
-  btnClearApiKey: $("btn-clear-apikey"),
 
   // Sidebar
   btnModeCompose: $("btn-mode-compose"),
   btnModeStudio: $("btn-mode-studio"),
+  btnModeLab: $("btn-mode-lab"),
   btnNewSession: $("btn-new-session"),
   savedList: $("saved-list"),
   savedCount: $("saved-count"),
@@ -319,6 +327,74 @@ const dom = {
   viewCompose: $("view-compose"),
   viewPreview: $("view-preview"),
   viewStudio: $("view-studio"),
+  viewLab: $("view-lab"),
+
+  // Physics Lab
+  labCanvas: $("lab-canvas"),
+  labViewport: $("lab-viewport"),
+  labScenarioSelect: $("lab-scenario-select"),
+  labScenarioCat: $("lab-scenario-cat"),
+  labScenarioDesc: $("lab-scenario-desc"),
+  labCamBtns: Array.from(document.querySelectorAll("[data-lab-cam]")),
+  btnLabPlay: $("btn-lab-play"),
+  btnLabRestart: $("btn-lab-restart"),
+  labSpeedSelect: $("lab-speed-select"),
+  labOvCom: $("lab-ov-com"),
+  labOvVel: $("lab-ov-vel"),
+  labOvOmega: $("lab-ov-omega"),
+  labOvContacts: $("lab-ov-contacts"),
+  labOvImpulses: $("lab-ov-impulses"),
+  labOvCapsules: $("lab-ov-capsules"),
+  labOvGhost: $("lab-ov-ghost"),
+  labTabBtns: Array.from(document.querySelectorAll("[data-lab-tab]")),
+  labCoordPanel: $("lab-coordinator-panel"),
+  coordAStartPose: $("coord-a-start-pose"),
+  coordAEndPose: $("coord-a-end-pose"),
+  coordAMass: $("coord-a-mass"),
+  coordAScale: $("coord-a-scale"),
+  coordAMode: $("coord-a-mode"),
+  coordAVy: $("coord-a-vy"),
+  coordASx: $("coord-a-sx"),
+  coordASz: $("coord-a-sz"),
+  coordAEx: $("coord-a-ex"),
+  coordAEz: $("coord-a-ez"),
+  coordBStartPose: $("coord-b-start-pose"),
+  coordBEndPose: $("coord-b-end-pose"),
+  coordBMass: $("coord-b-mass"),
+  coordBScale: $("coord-b-scale"),
+  coordBMode: $("coord-b-mode"),
+  coordBVy: $("coord-b-vy"),
+  coordBSx: $("coord-b-sx"),
+  coordBSz: $("coord-b-sz"),
+  coordBEx: $("coord-b-ex"),
+  coordBEz: $("coord-b-ez"),
+  coordInteraction: $("coord-interaction"),
+  coordDuration: $("coord-duration"),
+  btnCoordSolve: $("btn-coord-solve"),
+  btnCoordRecord: $("btn-coord-record"),
+  btnCoordExport: $("btn-coord-export"),
+  coordSummary: $("coord-summary"),
+  labStatTime: $("lab-stat-time"),
+  labStatContacts: $("lab-stat-contacts"),
+  labStatPen: $("lab-stat-pen"),
+  labStatEnergy: $("lab-stat-energy"),
+  labStatDiss: $("lab-stat-diss"),
+  labStatAngMom: $("lab-stat-angmom"),
+  labStatArea: $("lab-stat-area"),
+  labStatDrag: $("lab-stat-drag"),
+  labStatSub: $("lab-stat-sub"),
+  labStatOmega: $("lab-stat-omega"),
+  btnLabRunTests: $("btn-lab-run-tests"),
+  btnLabRecordOne: $("btn-lab-record-one"),
+  btnLabRecordBatch: $("btn-lab-record-batch"),
+  btnLabExportReport: $("btn-lab-export-report"),
+  labRecordStatus: $("lab-record-status"),
+  labAuditSection: $("lab-audit-section"),
+  labAuditSummary: $("lab-audit-summary"),
+  labFrSummary: $("lab-fr-summary"),
+  labAuditTbody: $("lab-audit-tbody"),
+  labGallerySection: $("lab-gallery-section"),
+  labVideoGallery: $("lab-video-gallery"),
 
   // Compose
   promptTextarea: $("prompt-textarea"),
@@ -461,14 +537,6 @@ const dom = {
    4. Storage Helpers & Theme Management
    ========================================================================== */
 
-function getApiKey() {
-  try {
-    return (localStorage.getItem(KEY_STORAGE) || "").trim();
-  } catch {
-    return "";
-  }
-}
-
 function getModel() {
   try {
     const saved = (localStorage.getItem(MODEL_STORAGE) || DEFAULT_MODEL).trim();
@@ -478,11 +546,9 @@ function getModel() {
   }
 }
 
-function saveKey(key, model) {
+function saveModel(model) {
   const safeModel = isAllowedModelId(model) ? model.trim() : DEFAULT_MODEL;
   try {
-    if (key) localStorage.setItem(KEY_STORAGE, key.trim());
-    else localStorage.removeItem(KEY_STORAGE);
     localStorage.setItem(MODEL_STORAGE, safeModel);
   } catch {
     // Ignore storage errors in restricted environments
@@ -503,44 +569,23 @@ function ensureModelOption(modelId) {
 }
 
 async function refreshLiveModels() {
-  const apiKey = (dom.setupKeyInput.value || getApiKey()).trim();
-  if (!apiKey) {
-    showNotice(dom.apikeyError, "Paste your Gemini API key first to load your live model list.", "warn");
-    dom.setupKeyInput.focus();
-    return;
-  }
-
   dom.btnRefreshModels.disabled = true;
   dom.btnRefreshModels.textContent = "Loading…";
   showNotice(dom.apikeyError, "", "");
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`
-    );
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const err = await res.json();
-        if (err?.error?.message) detail = err.error.message;
-      } catch {
-        // Keep status text
-      }
-      throw new Error(detail);
+    const res = await fetch("/api/gemini/models");
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload.ok === false) {
+      throw new Error(payload.error || `HTTP ${res.status}`);
     }
 
-    const payload = await res.json();
-    const rawModels = Array.isArray(payload.models) ? payload.models : [];
-    const usable = rawModels
-      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
-      .map((m) => ({
-        id: String(m.name || "").replace(/^models\//, ""),
-        label: String(m.displayName || m.name || "").replace(/^models\//, ""),
-      }))
-      .filter((m) => isAllowedModelId(m.id));
+    const usable = Array.isArray(payload.models)
+      ? payload.models.filter((m) => m && isAllowedModelId(m.id))
+      : [];
 
     if (usable.length === 0) {
-      throw new Error("No compatible text models were returned for this API key.");
+      throw new Error("No compatible text models were returned by the server.");
     }
 
     const geminiList = usable.filter((m) => m.id.startsWith("gemini-"));
@@ -567,7 +612,7 @@ async function refreshLiveModels() {
     if (Array.from(dom.setupModelSelect.options).some((o) => o.value === current)) {
       dom.setupModelSelect.value = current;
     }
-    showNotice(dom.apikeyError, `Loaded ${usable.length} live Gemini & Gemma models from your API key.`, "ok");
+    showNotice(dom.apikeyError, `Loaded ${usable.length} live Gemini & Gemma models from the server.`, "ok");
   } catch (err) {
     showNotice(dom.apikeyError, `Could not load live models: ${err.message}`, "error");
   } finally {
@@ -599,6 +644,7 @@ function applyTheme(theme) {
   dom.iconSun.classList.toggle("hidden", !isDark);
   dom.themeLabel.textContent = isDark ? "Light" : "Dark";
   if (envHandle) envHandle.setTheme(isDark);
+  if (physicsLab) physicsLab.setTheme(isDark);
 }
 
 function loadSessions() {
@@ -621,9 +667,9 @@ function persistSessions() {
 }
 
 function updateKeyBadges() {
-  const hasKey = Boolean(getApiKey());
-  dom.sidebarKeyState.textContent = hasKey ? "Connected" : "Not set";
-  dom.btnClearApiKey.classList.toggle("hidden", !hasKey);
+  if (dom.sidebarKeyState) {
+    dom.sidebarKeyState.textContent = getModel();
+  }
 }
 
 /* ==========================================================================
@@ -859,129 +905,87 @@ function syncFpsControls(fps) {
 }
 
 async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onToolStatus }) {
-  const apiKey = getApiKey();
-  if (!apiKey) throw new Error("NO_KEY");
-
   const model = getModel();
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const sysPrompt = [
-    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V4.5 (AeroPro) solver (real character mass, anisotropic drag, airfoil lift, Magnus spin, 3-axis angular momentum L=I·ω, anatomical joint clamping, grounded counter-twist, and Foot Pin IK).",
-    "You have pose engineering tools available:",
-    "- Call `get_pose_archetype_guide` when authoring jumps, backflips, flying kicks, parkour vaults, sword combos, or sprints for clean anatomical angles.",
-    "- Call `compute_aerial_arc` to verify realistic drag-shifted jump apex and hang time.",
-    "- Call `validate_r15_poses` on your candidate blocking poses before responding to catch hyperextended knees/elbows or floor clipping.",
-    "Author 4 to 7 clean, expressive sparse blocking poses in pure JSON.",
-    "Valid joints: LowerTorso, UpperTorso, Head, LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand, LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot.",
-    "Roblox coordinate conventions (character faces -Z):",
-    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward (NEVER positive knee rx); positive elbow rx bends arm forward (NEVER negative elbow rx); positive LowerTorso position[1] lifts hips off floor (jump).",
-    "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips.",
-    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, leaps, flips, vaults, flying kicks, and mid-air slashes.",
-    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose with LowerTorso position[1] between 1.4 and 3.8 studs and both feet false) followed by a grounded landing crouch pose.",
-    "Respond ONLY with raw valid JSON matching this schema:",
-    `{"name": string, "loop": boolean, "blockingPoses": [{"time": number, "name": string, "airborne": boolean, "contacts": {"LeftFoot": boolean, "RightFoot": boolean}, "poses": [{"joint": string, "position": [number,number,number], "rotationDeg": [number,number,number]}]}]}`,
-  ].join("\n");
+  const res = await fetch("/api/gemini/draft-poses", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify({
+      prompt,
+      mood,
+      moodLabel: profile.label,
+      moodHint: profile.promptHint,
+      duration,
+      model,
+      existingPoses: existingPoses || null,
+      physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
+      stream: true,
+    }),
+  });
 
-  const userParts = [
-    `Animation description: "${prompt}"`,
-    `Mood & feel: ${profile.label} (${profile.promptHint})`,
-    `Target duration: ${duration} seconds`,
-    existingPoses
-      ? `Refine these existing blocking poses according to the feedback:\n${JSON.stringify(existingPoses)}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
-  // Gemma 3 does not support systemInstruction, responseMimeType, or native tools
-  const isLegacyGemma = /^gemma-3/i.test(model);
-  let useTools = !isLegacyGemma;
-  const toolCallsUsed = [];
-
-  const contents = isLegacyGemma
-    ? [{ role: "user", parts: [{ text: `${sysPrompt}\n\n${userParts}` }] }]
-    : [{ role: "user", parts: [{ text: userParts }] }];
-
-  const callApi = async (withTools) => {
-    const body = isLegacyGemma
-      ? {
-          contents,
-          generationConfig: { temperature: 0.45 },
-        }
-      : {
-          systemInstruction: { parts: [{ text: sysPrompt }] },
-          contents,
-          generationConfig: {
-            temperature: 0.45,
-            ...(withTools ? {} : { responseMimeType: "application/json" }),
-          },
-          ...(withTools ? { tools: GEMINI_POSE_TOOLS } : {}),
-        };
-
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const errJson = await res.json();
-        if (errJson?.error?.message) detail = errJson.error.message;
-      } catch {
-        // Keep status text
-      }
-      const err = new Error(detail);
-      err.status = res.status;
-      throw err;
-    }
-    return res.json();
-  };
-
-  let data = null;
-  for (let round = 0; round < 5; round++) {
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
     try {
-      data = await callApi(useTools);
-    } catch (err) {
-      if (useTools && err.status === 400 && /tool|function/i.test(err.message || "")) {
-        useTools = false;
-        data = await callApi(false);
-      } else {
-        throw err;
-      }
+      const errJson = await res.json();
+      if (errJson?.error) detail = errJson.error;
+    } catch {
+      // Keep HTTP status message
     }
-
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const fnCalls = parts.filter((p) => p && p.functionCall);
-    if (!fnCalls.length || !useTools) break;
-
-    contents.push({ role: "model", parts });
-    const responseParts = fnCalls.map((part) => {
-      const { name, args } = part.functionCall;
-      toolCallsUsed.push(name);
-      if (onToolStatus) {
-        const pretty = name.replace(/_/g, " ");
-        onToolStatus(`Using tool: ${pretty}…`);
-      }
-      const result = dispatchGeminiPoseTool(name, args || {}, {
-        duration,
-        physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
-      });
-      return {
-        functionResponse: {
-          name,
-          response: result,
-        },
-      };
-    });
-    contents.push({ role: "user", parts: responseParts });
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
 
-  const finalParts = data?.candidates?.[0]?.content?.parts || [];
-  const rawText = finalParts.map((p) => p.text || "").join("\n").trim();
+  let rawText = "";
+  let usedModel = model;
+  let toolCallsUsed = [];
+  const contentType = res.headers.get("content-type") || "";
+
+  if (contentType.includes("text/event-stream") && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+      for (const block of blocks) {
+        const line = block
+          .split("\n")
+          .find((l) => l.startsWith("data:"));
+        if (!line) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        const evt = JSON.parse(jsonStr);
+        if (evt.type === "tool" && evt.name && onToolStatus) {
+          onToolStatus(`Using tool: ${String(evt.name).replace(/_/g, " ")}…`);
+        } else if (evt.type === "error") {
+          const err = new Error(evt.error || "Gemini API error.");
+          err.status = evt.status || 500;
+          throw err;
+        } else if (evt.type === "done") {
+          rawText = String(evt.text || "").trim();
+          if (evt.model) usedModel = evt.model;
+          if (Array.isArray(evt.toolCallsUsed)) toolCallsUsed = evt.toolCallsUsed;
+        }
+      }
+    }
+  } else {
+    const payload = await res.json();
+    if (!payload?.ok) {
+      throw new Error(payload?.error || "Empty response from Gemini.");
+    }
+    rawText = String(payload.text || "").trim();
+    if (payload.model) usedModel = payload.model;
+    if (Array.isArray(payload.toolCallsUsed)) toolCallsUsed = payload.toolCallsUsed;
+  }
+
   if (!rawText) throw new Error("Empty response from Gemini.");
 
   const stripped = rawText
@@ -1006,7 +1010,7 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onT
     name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim().slice(0, 64) : "AI Motion",
     loop: typeof parsed.loop === "boolean" ? parsed.loop : false,
     blockingPoses: repaired.poses,
-    model,
+    model: usedModel,
     poseScore: repaired.score,
     poseFixes: repaired.fixes,
     toolCallsUsed,
@@ -1132,12 +1136,6 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     return;
   }
 
-  if (!getApiKey()) {
-    setScreen("apikey");
-    showNotice(dom.apikeyError, "Add your Gemini API key to generate custom animations.", "warn");
-    return;
-  }
-
   const targetFps = resolveFps(dom.composeFps, dom.composeFpsCustom);
   syncFpsControls(targetFps);
 
@@ -1204,7 +1202,7 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     const target = isRefine ? dom.previewNotice : dom.composeStatus;
     showNotice(
       target,
-      `Could not generate poses from Gemini: ${err.message}. Check your API key, model selection, or try again.`,
+      `Could not generate poses from Gemini: ${err.message}.`,
       "error"
     );
   } finally {
@@ -1324,10 +1322,14 @@ function triggerViewEnter(el) {
 
 function syncModeTabs() {
   const isStudio = state.studioView === "studio";
-  dom.btnModeCompose?.classList.toggle("active", !isStudio);
-  dom.btnModeCompose?.setAttribute("aria-selected", String(!isStudio));
+  const isLab = state.studioView === "lab";
+  const isCompose = !isStudio && !isLab;
+  dom.btnModeCompose?.classList.toggle("active", isCompose);
+  dom.btnModeCompose?.setAttribute("aria-selected", String(isCompose));
   dom.btnModeStudio?.classList.toggle("active", isStudio);
   dom.btnModeStudio?.setAttribute("aria-selected", String(isStudio));
+  dom.btnModeLab?.classList.toggle("active", isLab);
+  dom.btnModeLab?.setAttribute("aria-selected", String(isLab));
 }
 
 function setScreen(screen) {
@@ -1339,12 +1341,10 @@ function setScreen(screen) {
 
   if (screen === "welcome") triggerViewEnter(dom.screenWelcome);
   if (screen === "apikey") {
-    dom.setupKeyInput.value = getApiKey();
     ensureModelOption(getModel());
     dom.apikeyError.classList.add("hidden");
     updateKeyBadges();
     triggerViewEnter(dom.screenApiKey);
-    setTimeout(() => dom.setupKeyInput.focus(), 30);
   }
   if (screen === "studio") {
     updateKeyBadges();
@@ -1365,6 +1365,7 @@ function openComposeView() {
   dom.viewCompose.classList.remove("hidden");
   dom.viewPreview.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
+  dom.viewLab?.classList.add("hidden");
   dom.refineCard.classList.add("hidden");
   showNotice(dom.composeStatus, "", "");
   syncModeTabs();
@@ -1376,6 +1377,7 @@ function openPreviewView() {
   state.studioView = "preview";
   dom.viewCompose.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
+  dom.viewLab?.classList.add("hidden");
   dom.viewPreview.classList.remove("hidden");
   ensureThreeScene();
   mountCanvasIn(dom.threeViewport);
@@ -1412,6 +1414,7 @@ function openStudioView(posesToLoad = null) {
   syncFpsControls(state.currentFps);
   dom.viewCompose.classList.add("hidden");
   dom.viewPreview.classList.add("hidden");
+  dom.viewLab?.classList.add("hidden");
   dom.viewStudio?.classList.remove("hidden");
   ensureThreeScene();
   mountCanvasIn(dom.studioViewport);
@@ -1423,6 +1426,415 @@ function openStudioView(posesToLoad = null) {
   applySelectedStudioPoseToRig();
   triggerViewEnter(dom.viewStudio);
   closeMobileSidebar();
+}
+
+/* ---------- Deterministic Multi-Character Physics & Video Lab ---------- */
+let physicsLab = null;
+let labResizeObserver = null;
+let lastLabAuditReport = null;
+let lastLabAuditIsTwoChar = true;
+let lastBakedCoord = null;
+let labTab = "two_char"; // "two_char" | "coordinator" | "original"
+let labBusy = false;
+
+function getActiveLabList() {
+  return labTab === "original" ? TEST_SCENARIOS : TWO_CHAR_SCENARIOS;
+}
+
+function populateCoordinatorPresets() {
+  const selects = [
+    [dom.coordAStartPose, "sprint_lean"],
+    [dom.coordAEndPose, "push_extend"],
+    [dom.coordBStartPose, "guard_stance"],
+    [dom.coordBEndPose, "neutral"],
+  ];
+  for (const [el, defVal] of selects) {
+    if (!el || el.options.length > 0) continue;
+    for (const key of POSE_PRESET_KEYS) {
+      const opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = POSE_PRESETS[key]?.label || key;
+      el.appendChild(opt);
+    }
+    el.value = defVal;
+  }
+}
+
+function populateLabScenarios(forceRebuild = false) {
+  if (!dom.labScenarioSelect) return;
+  if (!forceRebuild && dom.labScenarioSelect.options.length > 0) return;
+  dom.labScenarioSelect.textContent = "";
+  const list = getActiveLabList();
+  const groups = new Map();
+  for (const sc of list) {
+    if (!groups.has(sc.category)) groups.set(sc.category, []);
+    groups.get(sc.category).push(sc);
+  }
+  for (const [cat, items] of groups.entries()) {
+    const og = document.createElement("optgroup");
+    og.label = cat;
+    for (const sc of items) {
+      const opt = document.createElement("option");
+      opt.value = String(sc.id);
+      opt.textContent = `#${String(sc.id).padStart(2, "0")} — ${sc.title}`;
+      og.appendChild(opt);
+    }
+    dom.labScenarioSelect.appendChild(og);
+  }
+}
+
+function getSelectedLabScenario() {
+  const list = getActiveLabList();
+  const defaultSc = labTab === "original" ? TEST_SCENARIOS[10] : TWO_CHAR_SCENARIOS[6];
+  const id = Number(dom.labScenarioSelect?.value || defaultSc.id);
+  return list.find((s) => s.id === id) || defaultSc;
+}
+
+function updateLabScenarioHeader(sc) {
+  if (!sc) return;
+  if (dom.labScenarioCat) dom.labScenarioCat.textContent = sc.category;
+  if (dom.labScenarioDesc) dom.labScenarioDesc.textContent = `${sc.duration.toFixed(1)}s deterministic simulation · ${sc.notes || "Rigid-body + capsule solver"}`;
+}
+
+function readCoordinatorConfig() {
+  const num = (el, fallback) => {
+    const v = Number(el?.value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  const modeA = dom.coordAMode?.value || "ground";
+  const modeB = dom.coordBMode?.value || "ground";
+  const scaleA = num(dom.coordAScale, 1.0);
+  const scaleB = num(dom.coordBScale, 0.92);
+  const vyA = num(dom.coordAVy, 0);
+  const vyB = num(dom.coordBVy, 0);
+  return {
+    duration: num(dom.coordDuration, 2.2),
+    interaction: dom.coordInteraction?.value || "collision",
+    charA: {
+      label: "Character A",
+      startPose: dom.coordAStartPose?.value || "sprint_lean",
+      endPose: dom.coordAEndPose?.value || "push_extend",
+      massKg: num(dom.coordAMass, 75),
+      bodyScale: scaleA,
+      mode: modeA,
+      launchVy: vyA,
+      startPos: [num(dom.coordASx, -5), modeA === "airborne" ? 4.5 : 2.25 * scaleA, num(dom.coordASz, 0)],
+      endPos: [num(dom.coordAEx, 4), modeA === "airborne" ? 4.5 : 2.25 * scaleA, num(dom.coordAEz, 0)],
+    },
+    charB: {
+      label: "Character B",
+      startPose: dom.coordBStartPose?.value || "guard_stance",
+      endPose: dom.coordBEndPose?.value || "neutral",
+      massKg: num(dom.coordBMass, 65),
+      bodyScale: scaleB,
+      mode: modeB,
+      launchVy: vyB,
+      startPos: [num(dom.coordBSx, 5), modeB === "airborne" ? 4.5 : 2.25 * scaleB, num(dom.coordBSz, 0)],
+      endPos: [num(dom.coordBEx, -4), modeB === "airborne" ? 4.5 : 2.25 * scaleB, num(dom.coordBEz, 0)],
+    },
+  };
+}
+
+function solveAndLoadCoordinator() {
+  const lab = ensurePhysicsLab();
+  if (!lab) return;
+  const cfg = readCoordinatorConfig();
+  const baked = coordinateTwoCharacterInteraction(cfg);
+  lastBakedCoord = baked;
+  lab.loadBakedInteraction(baked);
+  if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+  if (dom.labScenarioCat) dom.labScenarioCat.textContent = "Two-Char Coordinator";
+  if (dom.labScenarioDesc) dom.labScenarioDesc.textContent = `${cfg.interaction} · Before (ghost) vs After (coupled) playback`;
+  if (dom.coordSummary) {
+    const p = baked.prediction;
+    const s = baked.summary;
+    const contactTxt = s.firstContactTime !== null ? `${s.firstContactTime.toFixed(2)}s (${s.totalContacts} events)` : "none";
+    dom.coordSummary.textContent =
+      `Predicted approach: ${p.willLikelyInteract ? "CONTACT" : "MISS"} @ ${p.tClosest.toFixed(2)}s (min d=${p.minDistanceStuds.toFixed(2)}st) · ` +
+      `Actual contact: ${contactTxt} · Peak J=${s.peakImpulseNs} N·s · Max pen=${s.maxPenetrationStuds}st · ` +
+      `Deviation A=${s.maxDeviationAStuds}st / B=${s.maxDeviationBStuds}st · Dissipated=${s.energyDissipatedJ} J`;
+    dom.coordSummary.classList.remove("hidden");
+  }
+  setLabStatus(`Solved ${cfg.interaction} interaction (${baked.summary.frameCount} baked frames at ${baked.summary.sampleFps} FPS).`);
+}
+
+function switchLabTab(nextTab) {
+  labTab = nextTab;
+  dom.labTabBtns.forEach((btn) => {
+    const active = btn.dataset.labTab === nextTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const isCoord = nextTab === "coordinator";
+  dom.labCoordPanel?.classList.toggle("hidden", !isCoord);
+  if (dom.labScenarioSelect) dom.labScenarioSelect.classList.toggle("hidden", isCoord);
+  if (dom.btnLabRunTests) {
+    dom.btnLabRunTests.textContent = nextTab === "original" ? "Run All 30 Tests" : "Run All 20 Two-Char Tests";
+  }
+  const lab = ensurePhysicsLab();
+  if (!lab) return;
+  if (isCoord) {
+    populateCoordinatorPresets();
+    if (lastBakedCoord) {
+      lab.loadBakedInteraction(lastBakedCoord);
+    } else {
+      solveAndLoadCoordinator();
+    }
+  } else {
+    populateLabScenarios(true);
+    const sc = nextTab === "original" ? TEST_SCENARIOS[10] : TWO_CHAR_SCENARIOS[6];
+    if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
+    updateLabScenarioHeader(sc);
+    lab.loadScenario(sc, nextTab === "two_char");
+  }
+  if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+}
+
+function onLabTelemetry(t) {
+  if (dom.labStatTime) dom.labStatTime.textContent = `${t.time.toFixed(2)} / ${t.duration.toFixed(2)}s`;
+  if (dom.labStatContacts) dom.labStatContacts.textContent = String(t.contacts);
+  if (dom.labStatPen) dom.labStatPen.textContent = `${t.maxPenetration.toFixed(3)} st`;
+  if (dom.labStatEnergy) dom.labStatEnergy.textContent = `${Math.round(t.energyJ)} J`;
+  if (dom.labStatDiss) dom.labStatDiss.textContent = `${Math.round(t.dissipatedJ)} J`;
+  if (dom.labStatAngMom) dom.labStatAngMom.textContent = `${t.angMomMag.toFixed(1)} N·m·s`;
+  if (dom.labStatArea) dom.labStatArea.textContent = `${t.areaM2.toFixed(2)} m²`;
+  if (dom.labStatDrag) dom.labStatDrag.textContent = `${t.dragN.toFixed(1)} N`;
+  if (dom.labStatSub) dom.labStatSub.textContent = String(t.substeps);
+  if (dom.labStatOmega) dom.labStatOmega.textContent = `${t.omegaMag.toFixed(1)} rad/s`;
+}
+
+function ensurePhysicsLab() {
+  if (physicsLab || !dom.labCanvas) return physicsLab;
+  populateCoordinatorPresets();
+  populateLabScenarios(true);
+  physicsLab = new PhysicsVideoLab(dom.labCanvas, onLabTelemetry);
+  physicsLab.setTheme(state.theme === "dark");
+  const initialSc = physicsLab.activeScenario || TWO_CHAR_SCENARIOS[6];
+  if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(initialSc.id);
+  updateLabScenarioHeader(initialSc);
+  if (dom.labViewport && !labResizeObserver) {
+    labResizeObserver = new ResizeObserver(() => physicsLab?.resize());
+    labResizeObserver.observe(dom.labViewport);
+  }
+  return physicsLab;
+}
+
+function openLabView() {
+  state.studioView = "lab";
+  dom.viewCompose.classList.add("hidden");
+  dom.viewPreview.classList.add("hidden");
+  dom.viewStudio?.classList.add("hidden");
+  dom.viewLab?.classList.remove("hidden");
+  const lab = ensurePhysicsLab();
+  if (lab) {
+    lab.setTheme(state.theme === "dark");
+    lab.resize();
+    lab.lastFrameMs = performance.now();
+  }
+  syncModeTabs();
+  triggerViewEnter(dom.viewLab);
+  closeMobileSidebar();
+}
+
+function setLabStatus(msg, show = true) {
+  if (!dom.labRecordStatus) return;
+  dom.labRecordStatus.textContent = msg;
+  dom.labRecordStatus.classList.toggle("hidden", !show || !msg);
+}
+
+function renderLabAuditReport(report, isTwoChar = false) {
+  lastLabAuditReport = report;
+  lastLabAuditIsTwoChar = isTwoChar;
+  if (!dom.labAuditSection || !dom.labAuditTbody) return;
+  dom.labAuditSection.classList.remove("hidden");
+  const total = report.results.length;
+  const passed = report.passed ?? report.results.filter((r) => r.passed).length;
+  const heading = dom.labAuditSection.querySelector("h2");
+  if (heading) {
+    heading.textContent = isTwoChar
+      ? "Two-Character Interaction Audit (20 Scenarios + Frame-Rate Independence)"
+      : "Verification Audit (30 Scenarios + Frame-Rate Independence)";
+  }
+  if (dom.labAuditSummary) {
+    dom.labAuditSummary.textContent = `${passed} / ${total} PASSED`;
+    dom.labAuditSummary.classList.toggle("has-fail", passed < total);
+  }
+  const fr = report.frameRateAudit;
+  if (dom.labFrSummary && fr) {
+    const status = fr.passed ? "PASS" : "CHECK";
+    dom.labFrSummary.textContent = `${fr.title || "Frame-Rate Independence (30 / 60 / 120 Hz)"}: ${status} · Max CoM divergence = ${Number(fr.maxComDiffStuds || 0).toFixed(4)} studs`;
+  }
+  dom.labAuditTbody.textContent = "";
+  const list = isTwoChar ? TWO_CHAR_SCENARIOS : TEST_SCENARIOS;
+  for (const r of report.results) {
+    const tr = document.createElement("tr");
+
+    const tdId = document.createElement("td");
+    tdId.textContent = `#${String(r.id).padStart(2, "0")}`;
+    tr.appendChild(tdId);
+
+    const tdTitle = document.createElement("td");
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "btn btn-ghost btn-sm";
+    titleBtn.style.padding = "2px 6px";
+    titleBtn.style.textAlign = "left";
+    titleBtn.style.whiteSpace = "normal";
+    titleBtn.textContent = r.title;
+    titleBtn.addEventListener("click", () => {
+      const targetTab = isTwoChar ? "two_char" : "original";
+      if (labTab !== targetTab) switchLabTab(targetTab);
+      const sc = list.find((s) => s.id === r.id);
+      if (!sc) return;
+      const lab = ensurePhysicsLab();
+      if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
+      updateLabScenarioHeader(sc);
+      lab?.loadScenario(sc, isTwoChar);
+      if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+    });
+    tdTitle.appendChild(titleBtn);
+    tr.appendChild(tdTitle);
+
+    const tdCat = document.createElement("td");
+    tdCat.textContent = r.category;
+    tr.appendChild(tdCat);
+
+    const tdStatus = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = `lab-status-badge ${r.passed ? "pass" : "fail"}`;
+    badge.textContent = r.passed ? "PASS" : "FAIL";
+    tdStatus.appendChild(badge);
+    tr.appendChild(tdStatus);
+
+    const tdMetrics = document.createElement("td");
+    tdMetrics.className = "lab-metrics-cell";
+    const m = r.metrics || {};
+    const metricParts = [
+      `maxPen=${Number(m.maxPenetrationStuds ?? 0).toFixed(3)}st`,
+      `jointViol=${Number(m.maxJointViolationDeg ?? 0).toFixed(2)}°`,
+      `contacts=${m.totalContactEvents ?? 0}`,
+      `diss=${Math.round(m.energyDissipatedJ ?? 0)}J`,
+      `subMax=${m.substepsMax ?? 1}`,
+    ];
+    if (isTwoChar) {
+      metricParts.push(`Jmax=${Number(m.peakImpulseNs ?? 0).toFixed(1)}N·s`);
+      metricParts.push(`devA=${Number(m.maxDeviationA ?? 0).toFixed(2)}st`);
+      metricParts.push(`devB=${Number(m.maxDeviationB ?? 0).toFixed(2)}st`);
+      if (m.constraintStretchMax > 0) metricParts.push(`stretch=${Number(m.constraintStretchMax).toFixed(2)}st`);
+    }
+    if (m.linMomRelDriftPct !== undefined && m.linMomRelDriftPct > 0) metricParts.push(`ΔP=${Number(m.linMomRelDriftPct).toFixed(3)}%`);
+    if (m.angMomRelDriftPct !== undefined && m.angMomRelDriftPct > 0) metricParts.push(`ΔL=${Number(m.angMomRelDriftPct).toFixed(3)}%`);
+    if (m.maxAngMomDriftNms !== undefined && m.maxAngMomDriftNms > 0) metricParts.push(`ΔL=${Number(m.maxAngMomDriftNms).toFixed(3)}`);
+    if (m.maxLinMomDriftNs !== undefined && m.maxLinMomDriftNs > 0) metricParts.push(`ΔP=${Number(m.maxLinMomDriftNs).toFixed(3)}`);
+    tdMetrics.textContent = metricParts.join(" · ");
+    tr.appendChild(tdMetrics);
+
+    const tdChecks = document.createElement("td");
+    tdChecks.className = "lab-checks-cell";
+    const checksText = (r.checks || [])
+      .map((c) => `${c.pass ? "✓" : "✗"} ${c.name}: ${c.value}`)
+      .join(" | ");
+    tdChecks.textContent = checksText;
+    if (r.energyNote) {
+      const note = document.createElement("div");
+      note.className = "lab-energy-note";
+      note.textContent = r.energyNote;
+      tdChecks.appendChild(note);
+    }
+    tr.appendChild(tdChecks);
+
+    dom.labAuditTbody.appendChild(tr);
+  }
+}
+
+function appendRecordedVideoCard(rec) {
+  if (!dom.labGallerySection || !dom.labVideoGallery) return;
+  dom.labGallerySection.classList.remove("hidden");
+
+  const card = document.createElement("article");
+  card.className = "lab-video-card";
+
+  const head = document.createElement("div");
+  head.className = "lab-video-card-head";
+
+  const title = document.createElement("div");
+  title.className = "lab-video-card-title";
+  title.textContent = `#${String(rec.scenarioId).padStart(2, "0")} ${rec.title}`;
+  head.appendChild(title);
+
+  const badge = document.createElement("span");
+  badge.className = `lab-status-badge ${rec.audit?.passed ? "pass" : "fail"}`;
+  badge.textContent = `${rec.audit?.passed ? "PASS" : "FAIL"} · ${rec.videoSizeKb} KB`;
+  head.appendChild(badge);
+  card.appendChild(head);
+
+  const meta = document.createElement("div");
+  meta.className = "preview-meta";
+  meta.textContent = `${rec.category} · ${rec.mimeType}`;
+  card.appendChild(meta);
+
+  const video = document.createElement("video");
+  video.controls = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.muted = true;
+  video.src = rec.videoUrl;
+  card.appendChild(video);
+
+  if (Array.isArray(rec.snapshots) && rec.snapshots.length > 0) {
+    const row = document.createElement("div");
+    row.className = "lab-snap-row";
+    for (const snap of rec.snapshots) {
+      const item = document.createElement("div");
+      item.className = "lab-snap-item";
+      const img = document.createElement("img");
+      img.src = snap.dataUrl;
+      img.alt = `${rec.title} at ${snap.time}s`;
+      const cap = document.createElement("span");
+      cap.textContent = `${snap.time.toFixed(2)}s`;
+      item.appendChild(img);
+      item.appendChild(cap);
+      row.appendChild(item);
+    }
+    card.appendChild(row);
+  }
+
+  const dlRow = document.createElement("div");
+  const dlLink = document.createElement("a");
+  dlLink.href = rec.videoUrl;
+  dlLink.download = `animai_scenario_${String(rec.scenarioId).padStart(2, "0")}.webm`;
+  dlLink.className = "btn btn-secondary btn-sm";
+  dlLink.textContent = "Download .webm";
+  dlRow.appendChild(dlLink);
+  card.appendChild(dlRow);
+
+  dom.labVideoGallery.prepend(card);
+}
+
+async function runLabVideoBatch(scenarios, isTwoChar = false) {
+  if (labBusy) return;
+  const lab = ensurePhysicsLab();
+  if (!lab) return;
+  labBusy = true;
+  try {
+    for (let i = 0; i < scenarios.length; i++) {
+      const sc = scenarios[i];
+      if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
+      updateLabScenarioHeader(sc);
+      setLabStatus(`Recording ${i + 1}/${scenarios.length}: #${String(sc.id).padStart(2, "0")} ${sc.title} (0%)…`);
+      const rec = await lab.recordScenarioVideo(sc, (frac) => {
+        setLabStatus(`Recording ${i + 1}/${scenarios.length}: #${String(sc.id).padStart(2, "0")} ${sc.title} (${Math.round(frac * 100)}%)…`);
+      }, isTwoChar);
+      appendRecordedVideoCard(rec);
+    }
+    setLabStatus(`Finished recording ${scenarios.length} real WebM simulation video${scenarios.length === 1 ? "" : "s"}.`);
+    lab.playing = true;
+    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+  } catch (err) {
+    setLabStatus(`Recording failed: ${err?.message || err}`);
+  } finally {
+    labBusy = false;
+  }
 }
 
 function syncPreviewUI() {
@@ -1978,38 +2390,27 @@ function bindEvents() {
   });
   dom.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
 
-  // Welcome screen -> API Key screen
-  dom.btnGetStarted.addEventListener("click", () => setScreen("apikey"));
-
-  // API key form
-  dom.btnToggleKeyVis.addEventListener("click", () => {
-    const isPass = dom.setupKeyInput.type === "password";
-    dom.setupKeyInput.type = isPass ? "text" : "password";
-    dom.btnToggleKeyVis.textContent = isPass ? "Hide" : "Show";
+  // Welcome screen -> Studio directly
+  dom.btnGetStarted.addEventListener("click", () => {
+    setScreen("studio");
+    openComposeView();
   });
 
+  // Model settings form
   dom.btnRefreshModels.addEventListener("click", refreshLiveModels);
 
   dom.apikeyForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const key = dom.setupKeyInput.value.trim();
     const model = dom.setupModelSelect.value || DEFAULT_MODEL;
-    if (!key) {
-      showNotice(dom.apikeyError, "Please paste your Gemini API key to continue.", "error");
-      dom.setupKeyInput.focus();
-      return;
-    }
-    saveKey(key, model);
+    saveModel(model);
     setScreen("studio");
     openComposeView();
-    showToast("API key saved in browser storage");
+    showToast(`Model set to ${model}`);
   });
 
-  dom.btnClearApiKey.addEventListener("click", () => {
-    saveKey("", DEFAULT_MODEL);
-    dom.setupKeyInput.value = "";
-    showToast("Removed saved API key");
-    setScreen("welcome");
+  dom.btnOpenLabWelcome?.addEventListener("click", () => {
+    setScreen("studio");
+    openLabView();
   });
 
   // Sidebar mode switch & actions
@@ -2020,6 +2421,141 @@ function bindEvents() {
   dom.btnModeStudio?.addEventListener("click", () => {
     stopSpeech();
     openStudioView();
+  });
+  dom.btnModeLab?.addEventListener("click", () => {
+    stopSpeech();
+    openLabView();
+  });
+
+  // Physics Lab sub-tabs & controls
+  dom.labTabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchLabTab(btn.dataset.labTab || "two_char");
+    });
+  });
+  dom.btnCoordSolve?.addEventListener("click", solveAndLoadCoordinator);
+  dom.btnCoordRecord?.addEventListener("click", async () => {
+    if (labBusy) return;
+    if (!lastBakedCoord) solveAndLoadCoordinator();
+    const lab = ensurePhysicsLab();
+    if (!lab || !lastBakedCoord) return;
+    labBusy = true;
+    try {
+      setLabStatus("Recording Coordinator before/after comparison (.webm)…");
+      const rec = await lab.recordBakedVideo(lastBakedCoord, (frac) => {
+        setLabStatus(`Recording Coordinator comparison (${Math.round(frac * 100)}%)…`);
+      });
+      appendRecordedVideoCard(rec);
+      setLabStatus("Finished recording Coordinator comparison video.");
+      lab.playing = true;
+      if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+    } catch (err) {
+      setLabStatus(`Recording failed: ${err?.message || err}`);
+    } finally {
+      labBusy = false;
+    }
+  });
+  dom.btnCoordExport?.addEventListener("click", () => {
+    if (!lastBakedCoord) solveAndLoadCoordinator();
+    if (!lastBakedCoord) return;
+    const blob = new Blob([JSON.stringify(lastBakedCoord, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `animai_two_char_${lastBakedCoord.config?.interaction || "interaction"}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  dom.labScenarioSelect?.addEventListener("change", () => {
+    const sc = getSelectedLabScenario();
+    updateLabScenarioHeader(sc);
+    const lab = ensurePhysicsLab();
+    lab?.loadScenario(sc, labTab === "two_char");
+    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+  });
+  dom.labCamBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      dom.labCamBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      physicsLab?.setCameraMode(btn.dataset.labCam || "three_quarter");
+    });
+  });
+  dom.btnLabPlay?.addEventListener("click", () => {
+    const lab = ensurePhysicsLab();
+    if (!lab) return;
+    lab.playing = !lab.playing;
+    lab.lastFrameMs = performance.now();
+    dom.btnLabPlay.textContent = lab.playing ? "Pause" : "Play";
+  });
+  dom.btnLabRestart?.addEventListener("click", () => {
+    const lab = ensurePhysicsLab();
+    if (!lab) return;
+    if (labTab === "coordinator" && lastBakedCoord) {
+      lab.loadBakedInteraction(lastBakedCoord);
+    } else {
+      lab.loadScenario(getSelectedLabScenario(), labTab === "two_char");
+    }
+    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
+  });
+  dom.labSpeedSelect?.addEventListener("change", () => {
+    if (physicsLab) physicsLab.speed = Number(dom.labSpeedSelect.value) || 1.0;
+  });
+  [
+    [dom.labOvCom, "com"],
+    [dom.labOvVel, "velocity"],
+    [dom.labOvOmega, "omega"],
+    [dom.labOvContacts, "contacts"],
+    [dom.labOvImpulses, "impulses"],
+    [dom.labOvCapsules, "capsules"],
+    [dom.labOvGhost, "ghost"],
+  ].forEach(([el, key]) => {
+    el?.addEventListener("change", () => {
+      if (physicsLab) physicsLab.overlays[key] = Boolean(el.checked);
+    });
+  });
+  dom.btnLabRunTests?.addEventListener("click", () => {
+    const isTwo = labTab !== "original";
+    setLabStatus(isTwo
+      ? "Running all 20 two-character scenarios + 30/60/120 Hz check…"
+      : "Running all 30 deterministic scenarios + 30/60/120 Hz check…");
+    setTimeout(() => {
+      try {
+        const report = isTwo ? runAllTwoCharScenarios() : runAllScenarios();
+        renderLabAuditReport(report, isTwo);
+        setLabStatus(`Audit complete: ${report.passed}/${report.total} passed.`);
+      } catch (err) {
+        setLabStatus(`Audit error: ${err?.message || err}`);
+      }
+    }, 20);
+  });
+  dom.btnLabRecordOne?.addEventListener("click", () => {
+    if (labTab === "coordinator") {
+      dom.btnCoordRecord?.click();
+      return;
+    }
+    runLabVideoBatch([getSelectedLabScenario()], labTab === "two_char");
+  });
+  dom.btnLabRecordBatch?.addEventListener("click", () => {
+    if (labTab === "original") {
+      const featuredIds = [6, 10, 11, 17, 19, 25];
+      const batch = featuredIds.map((id) => TEST_SCENARIOS.find((s) => s.id === id)).filter(Boolean);
+      runLabVideoBatch(batch, false);
+    } else {
+      const featuredIds = [3, 4, 5, 7, 14, 16];
+      const batch = featuredIds.map((id) => TWO_CHAR_SCENARIOS.find((s) => s.id === id)).filter(Boolean);
+      runLabVideoBatch(batch, true);
+    }
+  });
+  dom.btnLabExportReport?.addEventListener("click", () => {
+    const isTwo = lastLabAuditReport ? lastLabAuditIsTwoChar : labTab !== "original";
+    const report = lastLabAuditReport || (isTwo ? runAllTwoCharScenarios() : runAllScenarios());
+    if (!lastLabAuditReport) renderLabAuditReport(report, isTwo);
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = isTwo ? "animai_two_char_audit_report.json" : "animai_physics_audit_report.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   dom.btnNewSession.addEventListener("click", () => {
@@ -2381,6 +2917,12 @@ function bindEvents() {
 function animate(now) {
   requestAnimationFrame(animate);
 
+  if (state.screen === "studio" && state.studioView === "lab") {
+    physicsLab?.tick(now);
+    state.lastFrameMs = now;
+    return;
+  }
+
   if (state.screen !== "studio" || (state.studioView !== "preview" && state.studioView !== "studio") || !renderer) {
     state.lastFrameMs = now;
     return;
@@ -2423,7 +2965,7 @@ function animate(now) {
 }
 
 /* ==========================================================================
-   12. Bootstrap (Auto-detect saved Gemini key -> jump straight to Studio!)
+   12. Bootstrap
    ========================================================================== */
 
 applyTheme(state.theme);
@@ -2431,12 +2973,6 @@ bindEvents();
 updateKeyBadges();
 updateDurationPreview();
 renderMoodPhysicsInfo(state.mood);
-
-if (getApiKey()) {
-  setScreen("studio");
-  openComposeView();
-} else {
-  setScreen("welcome");
-}
+setScreen("welcome");
 
 requestAnimationFrame(animate);
