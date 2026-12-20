@@ -272,6 +272,7 @@ export function normalizeAnimation(params) {
         name: kf.name?.trim() || `KF_${idx}`,
         ...(kf.contacts ? { contacts: kf.contacts } : {}),
         ...(kf.airborne !== undefined ? { airborne: kf.airborne } : {}),
+        ...(kf.teleport === true ? { teleport: true } : {}),
         poses: kf.poses
             .map((p) => normalizePose(p))
             .filter((p) => p.weight > 0),
@@ -302,14 +303,17 @@ function getCompiledTracks(animation) {
         const kf = kfs[i];
         const poses = kf.poses || [];
         for (let j = 0; j < poses.length; j++) {
-            const pose = poses[j];
+            const rawPose = poses[j];
+            const pose = (rawPose && Array.isArray(rawPose.quaternion) && Array.isArray(rawPose.position))
+                ? rawPose
+                : normalizePose(rawPose);
             if (pose.weight <= 0) continue;
             let track = tracks.get(pose.joint);
             if (!track) {
                 track = [];
                 tracks.set(pose.joint, track);
             }
-            track.push({ time: kf.time, name: kf.name, pose });
+            track.push({ time: kf.time, name: kf.name, teleport: kf.teleport === true, pose });
         }
     }
     TRACK_CACHE.set(animation, tracks);
@@ -355,6 +359,26 @@ function sampleSinglePass(animation, wrappedTime) {
         }
         const prev = track[lo];
         const next = track[lo + 1];
+        if (next.teleport && wrappedTime < next.time - 1e-6) {
+            out[joint] = {
+                joint,
+                position: [...prev.pose.position],
+                rotationDeg: prev.pose.rotationDeg ? [...prev.pose.rotationDeg] : null,
+                quaternion: [...prev.pose.quaternion],
+                activeSegment: null,
+            };
+            continue;
+        }
+        if (next.teleport) {
+            out[joint] = {
+                joint,
+                position: [...next.pose.position],
+                rotationDeg: next.pose.rotationDeg ? [...next.pose.rotationDeg] : null,
+                quaternion: [...next.pose.quaternion],
+                activeSegment: null,
+            };
+            continue;
+        }
         const span = Math.max(1e-6, next.time - prev.time);
         const rawAlpha = Math.max(0, Math.min(1, (wrappedTime - prev.time) / span));
         const easedAlpha = prev.pose.easingStyle === "Linear"

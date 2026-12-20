@@ -450,8 +450,6 @@ textarea {
 .auth-card {
   width: min(620px, 100%);
   background: var(--surface);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
@@ -709,8 +707,6 @@ textarea {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
   background: var(--surface);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -968,8 +964,6 @@ textarea {
 
 .composer-shell {
   background: var(--surface);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-composer);
@@ -1186,8 +1180,6 @@ textarea {
   padding: 7px 14px;
   border-radius: 999px;
   background: var(--surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -1345,8 +1337,6 @@ textarea {
 /* Three.js Viewport Stage Card */
 .stage-card {
   background: var(--surface);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
@@ -1383,9 +1373,7 @@ textarea {
 .solving-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(15, 23, 42, 0.36);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.48);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1473,6 +1461,24 @@ textarea {
   border-radius: 1.5px;
   transform: translateX(-50%) rotate(45deg);
 }
+
+.ev-dot {
+  position: absolute;
+  top: -12px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface);
+  background: #f59e0b;
+  transform: translateX(-50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ev-dot.ev-teleport { background: #38bdf8; }
+.ev-dot.ev-summon { background: #f59e0b; }
+.ev-dot.ev-impact { background: #f43f5e; }
+.ev-dot.ev-launch { background: #10b981; }
 
 .scrubber {
   -webkit-appearance: none;
@@ -1627,8 +1633,6 @@ textarea {
 .export-panel,
 .refine-card {
   background: var(--surface);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);

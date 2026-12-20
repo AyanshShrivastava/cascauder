@@ -62,21 +62,21 @@ import {
    ========================================================================== */
 
 export const R15_COLLISION_CAPSULES = [
-  { part: "LowerTorso",    a: [-0.45, 0.0, 0.0],  b: [0.45, 0.0, 0.0],   radius: 0.48, group: 1 },
+  { part: "LowerTorso",    a: [-0.45, 0.0, 0.0],  b: [0.45, 0.0, 0.0],   radius: 0.5,  group: 1 },
   { part: "UpperTorso",    a: [-0.45, 0.55, 0.0], b: [0.45, 0.55, 0.0],  radius: 0.58, group: 1 },
   { part: "Head",          a: [0.0, 0.44, 0.0],   b: [0.0, 0.66, 0.0],   radius: 0.56, group: 1 },
-  { part: "LeftUpperArm",  a: [0.0, -0.1, 0.0],   b: [0.0, -0.8, 0.0],   radius: 0.36, group: 1 },
-  { part: "LeftLowerArm",  a: [0.0, -0.06, 0.0],  b: [0.0, -0.78, 0.0],  radius: 0.32, group: 1 },
-  { part: "LeftHand",      a: [0.0, -0.18, 0.0],  b: [0.0, -0.18, 0.0],  radius: 0.28, group: 1 },
-  { part: "RightUpperArm", a: [0.0, -0.1, 0.0],   b: [0.0, -0.8, 0.0],   radius: 0.36, group: 1 },
-  { part: "RightLowerArm", a: [0.0, -0.06, 0.0],  b: [0.0, -0.78, 0.0],  radius: 0.32, group: 1 },
-  { part: "RightHand",     a: [0.0, -0.18, 0.0],  b: [0.0, -0.18, 0.0],  radius: 0.28, group: 1 },
-  { part: "LeftUpperLeg",  a: [0.0, -0.1, 0.0],   b: [0.0, -0.86, 0.0],  radius: 0.38, group: 1 },
-  { part: "LeftLowerLeg",  a: [0.0, -0.08, 0.0],  b: [0.0, -0.8, 0.0],   radius: 0.34, group: 1 },
-  { part: "LeftFoot",      a: [0.0, -0.1, 0.22],  b: [0.0, -0.1, -0.44], radius: 0.22, group: 1 },
-  { part: "RightUpperLeg", a: [0.0, -0.1, 0.0],   b: [0.0, -0.86, 0.0],  radius: 0.38, group: 1 },
-  { part: "RightLowerLeg", a: [0.0, -0.08, 0.0],  b: [0.0, -0.8, 0.0],   radius: 0.34, group: 1 },
-  { part: "RightFoot",     a: [0.0, -0.1, 0.22],  b: [0.0, -0.1, -0.44], radius: 0.22, group: 1 },
+  { part: "LeftUpperArm",  a: [0.0, -0.1, 0.0],   b: [0.0, -0.8, 0.0],   radius: 0.37, group: 1 },
+  { part: "LeftLowerArm",  a: [0.0, -0.06, 0.0],  b: [0.0, -0.78, 0.0],  radius: 0.33, group: 1 },
+  { part: "LeftHand",      a: [0.0, -0.18, 0.0],  b: [0.0, -0.18, 0.0],  radius: 0.33, group: 1 },
+  { part: "RightUpperArm", a: [0.0, -0.1, 0.0],   b: [0.0, -0.8, 0.0],   radius: 0.37, group: 1 },
+  { part: "RightLowerArm", a: [0.0, -0.06, 0.0],  b: [0.0, -0.78, 0.0],  radius: 0.33, group: 1 },
+  { part: "RightHand",     a: [0.0, -0.18, 0.0],  b: [0.0, -0.18, 0.0],  radius: 0.33, group: 1 },
+  { part: "LeftUpperLeg",  a: [0.0, -0.1, 0.0],   b: [0.0, -0.86, 0.0],  radius: 0.39, group: 1 },
+  { part: "LeftLowerLeg",  a: [0.0, -0.08, 0.0],  b: [0.0, -0.8, 0.0],   radius: 0.35, group: 1 },
+  { part: "LeftFoot",      a: [0.0, -0.1, 0.25],  b: [0.0, -0.1, -0.48], radius: 0.24, group: 1 },
+  { part: "RightUpperLeg", a: [0.0, -0.1, 0.0],   b: [0.0, -0.86, 0.0],  radius: 0.39, group: 1 },
+  { part: "RightLowerLeg", a: [0.0, -0.08, 0.0],  b: [0.0, -0.8, 0.0],   radius: 0.35, group: 1 },
+  { part: "RightFoot",     a: [0.0, -0.1, 0.25],  b: [0.0, -0.1, -0.48], radius: 0.24, group: 1 },
 ];
 
 const FOOT_CORNERS_LOCAL = [
@@ -383,7 +383,8 @@ export class PhysicsWorld {
     this.rotationalDragScale = options.rotationalDragScale ?? 0.22;
     this.windVelocity = options.windVelocity ? [...options.windVelocity] : [0, 0, 0];
     this.fixedDt = options.fixedDt ?? 1 / 120;
-    this.solverIterations = options.solverIterations ?? 8;
+    this.solverIterations = options.solverIterations ?? 10;
+    this.positionIterations = options.positionIterations ?? 4;
     this.enableSelfAero = options.enableAero !== false;
     this.enableReaction = options.enableReaction !== false;
     this.enableGroundLock = options.enableGroundLock !== false;
@@ -544,8 +545,8 @@ export class PhysicsWorld {
     }
     const minRadius = 0.22; // foot/hand capsule thickness
     const travel = maxRelSpeed * dt;
-    const needed = Math.ceil(travel / (minRadius * 0.28));
-    return clamp(needed, 1, 12);
+    const needed = Math.ceil(travel / (minRadius * 0.24));
+    return clamp(needed, 1, 20);
   }
 
   stepFixed(dt) {
@@ -687,7 +688,7 @@ export class PhysicsWorld {
 
       // Integrate angular momentum (exact dL/dt = tau_ext)
       ch.angMomentum = addScaled3(ch.angMomentum, totalExtTorqueNm, dt);
-      ch.omega = clampLen3(m3MulVec(ch.inertiaInvWorld, sub3(ch.angMomentum, L_int)), 32);
+      ch.omega = clampLen3(m3MulVec(ch.inertiaInvWorld, sub3(ch.angMomentum, L_int)), 48);
 
       // Integrate position & orientation around CoM
       const comOffset = sub3(ch.rootPos, evalKin.com);
@@ -780,25 +781,41 @@ export class PhysicsWorld {
 
     // --- 4. Broad-Phase (Spatial Hash) + Narrow-Phase Collision Detection ---
     const contacts = this.enableCollisions ? this._detectAllCollisions() : [];
+    for (const c of contacts) {
+      this._prepareContactForPGS(c);
+    }
+    for (const con of this.constraints) {
+      con.jAccum = 0;
+    }
 
-    // --- 5. Iterative Sequential Impulse Solver (Contacts + Sustained Constraints) ---
+    // --- 5. Iterative Projected Gauss-Seidel (PGS) Impulse Solver ---
     for (let iter = 0; iter < this.solverIterations; iter++) {
       for (const c of contacts) {
-        this._resolveContactImpulse(c, iter === 0);
+        this._resolveContactImpulsePGS(c);
       }
       for (const con of this.constraints) {
         this._resolveVelocityConstraint(con, dt, iter === 0);
       }
     }
 
-    // --- 6. Mass-Weighted Positional Correction (Baumgarte / Slop Separation) ---
+    // Record converged contact events & trigger articulated limb/torso reactions
     for (const c of contacts) {
-      this._resolveContactPosition(c);
+      this._finalizeContactEvents(c);
+    }
+
+    // --- 6. Multi-Iteration NGS Positional Projection (Zero Interpenetration) ---
+    if (contacts.length > 0) {
+      this._resolveContactsPositionNGS(contacts);
     }
 
     // --- 7. Update Ground State, Landing Cushioning & Support Polygons ---
     for (const ch of this.characters) {
       this._resolveGroundContacts(ch, dt);
+    }
+
+    // --- 8. Final Ground-Safe Separation Guard (prevents ground lift from re-introducing overlap) ---
+    if (this.enableCollisions && this.characters.length > 1 && contacts.length > 0) {
+      this._resolvePostGroundOverlap(contacts);
     }
   }
 
@@ -833,30 +850,29 @@ export class PhysicsWorld {
       + dot3(cross3(m3MulVec(b.inertiaInvWorld, rBxD), rBM), dir);
     if (effInv < 1e-8) return;
 
-    // Baumgarte velocity-level constraint along dir (A -> B):
-    // Applying +dir*j to A and -dir*j to B produces ΔvRel = -effInv * j.
-    // Clamp bias velocity and per-substep impulse (scaled by dt) so sustained
-    // grabs/pulls/pushes stay physically smooth and substep-independent!
+    // Accumulated PGS constraint impulse over the substep
     const rawBias = (con.biasFactor / Math.max(1e-4, dt)) * (stretch * STUD_TO_METER) - con.pushSpeed * STUD_TO_METER;
-    const bias = clamp(rawBias, -4.5, 4.5);
-    const maxStepJ = (con.maxForceN ?? (con.maxImpulseNs * 14)) * dt;
-    const rawJ = (vRel + bias) / effInv;
-    const jSigned = con.kind === "pull"
-      ? clamp(rawJ, 0, maxStepJ)
-      : con.kind === "push"
-        ? clamp(rawJ, -maxStepJ, 0)
-        : clamp(rawJ, -maxStepJ, maxStepJ);
+    const bias = clamp(rawBias, -6.0, 6.0);
+    const maxStepJ = (con.maxForceN ?? (con.maxImpulseNs * 22)) * dt;
+    const dJ = (vRel + bias) / effInv;
+    const oldJ = con.jAccum || 0;
+    const minJ = con.kind === "pull" ? 0 : -maxStepJ;
+    const maxJ = con.kind === "push" ? 0 : maxStepJ;
+    const newJ = clamp(oldJ + dJ, minJ, maxJ);
+    const jDelta = newJ - oldJ;
+    con.jAccum = newJ;
 
-    if (Math.abs(jSigned) < 1e-6) return;
-    const jVec = scale3(dir, jSigned);
-    a.vel = addScaled3(a.vel, scale3(jVec, invMA), METER_TO_STUD);
-    b.vel = addScaled3(b.vel, scale3(jVec, -invMB), METER_TO_STUD);
-    a.angMomentum = add3(a.angMomentum, cross3(rAM, jVec));
-    b.angMomentum = sub3(b.angMomentum, cross3(rBM, jVec));
-    a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, a.lastLInt || [0, 0, 0])), 32);
-    b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, b.lastLInt || [0, 0, 0])), 32);
+    if (Math.abs(jDelta) > 1e-7) {
+      const jVec = scale3(dir, jDelta);
+      a.vel = addScaled3(a.vel, scale3(jVec, invMA), METER_TO_STUD);
+      b.vel = addScaled3(b.vel, scale3(jVec, -invMB), METER_TO_STUD);
+      a.angMomentum = add3(a.angMomentum, cross3(rAM, jVec));
+      b.angMomentum = sub3(b.angMomentum, cross3(rBM, jVec));
+      a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, a.lastLInt || [0, 0, 0])), 48);
+      b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, b.lastLInt || [0, 0, 0])), 48);
+    }
 
-    if (recordEvent && Math.abs(jSigned) > 0.4) {
+    if (recordEvent && Math.abs(newJ) > 0.4) {
       const midPt = scale3(add3(pA, pB), 0.5);
       this.contactEvents.push({
         kind: `constraint-${con.kind}`,
@@ -867,7 +883,7 @@ export class PhysicsWorld {
         point: midPt,
         normal: [...dir],
         penetration: Math.max(0, -stretch),
-        impulseNs: Math.abs(jSigned),
+        impulseNs: Math.abs(newJ),
         frictionNs: 0,
       });
     }
@@ -926,15 +942,14 @@ export class PhysicsWorld {
     for (const [i, j] of candidatePairs) {
       const a = this.characters[i];
       const b = this.characters[j];
-      // Collision filtering
       if (((a.collisionGroup & b.collisionMask) === 0) || ((b.collisionGroup & a.collisionMask) === 0)) continue;
-      // Bounding sphere cull
       const maxDist = a.boundingSphere.radius + b.boundingSphere.radius + 0.15;
       if (dist3(a.boundingSphere.center, b.boundingSphere.center) > maxDist) continue;
 
-      // Narrow-phase capsule-capsule
-      for (const ca of a.capsules) {
-        for (const cb of b.capsules) {
+      for (let ci = 0; ci < a.capsules.length; ci++) {
+        const ca = a.capsules[ci];
+        for (let cj = 0; cj < b.capsules.length; cj++) {
+          const cb = b.capsules[cj];
           const minR = ca.radius + cb.radius;
           const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
           if (res.distSq < minR * minR) {
@@ -947,6 +962,8 @@ export class PhysicsWorld {
             contacts.push({
               kind: "char-char",
               a, b,
+              capIdxA: ci,
+              capIdxB: cj,
               partA: ca.part,
               partB: cb.part,
               point: pt,
@@ -968,7 +985,8 @@ export class PhysicsWorld {
       for (const pr of this.props) {
         if (((ch.collisionGroup & pr.collisionMask) === 0) || ((pr.collisionGroup & ch.collisionMask) === 0)) continue;
         if (dist3(ch.boundingSphere.center, pr.pos) > ch.boundingSphere.radius + pr.radius + 0.15) continue;
-        for (const cap of ch.capsules) {
+        for (let ci = 0; ci < ch.capsules.length; ci++) {
+          const cap = ch.capsules[ci];
           const cp = closestPointSegmentToPoint(cap.a, cap.b, pr.pos);
           const diff = sub3(pr.pos, cp);
           const d = len3(diff);
@@ -981,6 +999,8 @@ export class PhysicsWorld {
               kind: "char-prop",
               a: ch,
               b: pr,
+              capIdxA: ci,
+              capIdxB: -1,
               partA: cap.part,
               partB: pr.id,
               point: pt,
@@ -998,106 +1018,153 @@ export class PhysicsWorld {
     return contacts;
   }
 
-  _resolveContactImpulse(c, recordEvent) {
+  _prepareContactForPGS(c) {
     const isCharB = c.kind === "char-char";
     const a = c.a;
     const b = c.b;
-    const n = c.normal; // A -> B
+    const n = c.normal;
 
     const rAM = scale3(sub3(c.point, a.com), STUD_TO_METER);
     const bCenter = isCharB ? b.com : b.pos;
     const rBM = scale3(sub3(c.point, bCenter), STUD_TO_METER);
-
-    const vAM = add3(scale3(a.vel, STUD_TO_METER), cross3(a.omega, rAM));
-    const vBM = add3(scale3(b.vel, STUD_TO_METER), cross3(b.omega, rBM));
-    const vRelM = sub3(vBM, vAM);
-    const vn = dot3(vRelM, n);
-
-    if (vn >= 0) return; // Separating
+    c.rAM = rAM;
+    c.rBM = rBM;
 
     const invMA = 1 / a.massKg;
     const invMB = 1 / b.massKg;
-    const rAxN = cross3(rAM, n);
-    const rBxN = cross3(rBM, n);
-    const angTermA = dot3(cross3(m3MulVec(a.inertiaInvWorld, rAxN), rAM), n);
     const invIB = isCharB ? b.inertiaInvWorld : null;
-    const angTermB = isCharB
-      ? dot3(cross3(m3MulVec(invIB, rBxN), rBM), n)
-      : 0;
-    const effInvMass = invMA + invMB + angTermA + angTermB;
-    if (effInvMass < 1e-8) return;
 
-    const e = Math.abs(vn) < 0.6 ? 0 : c.restitution;
-    const jn = -(1 + e) * vn / effInvMass;
-    // Cap absurd single-substep spike for safety while staying physically faithful
-    const jnClamped = Math.min(jn, Math.max(a.massKg, b.massKg) * 24);
-    const jNormalVec = scale3(n, jnClamped);
-
-    // Measure exact pre-impulse kinetic energy of pair (A, B) for honest dissipation tracking
-    const kePair = () => {
-      const va = scale3(a.vel, STUD_TO_METER);
-      const vb = scale3(b.vel, STUD_TO_METER);
-      const keA = 0.5 * a.massKg * dot3(va, va) + 0.5 * dot3(a.omega, m3MulVec(a.inertiaWorld, a.omega));
-      let keB = 0.5 * b.massKg * dot3(vb, vb);
-      if (isCharB) keB += 0.5 * dot3(b.omega, m3MulVec(b.inertiaWorld, b.omega));
-      else {
-        const iProp = 0.4 * b.massKg * Math.pow(b.radius * STUD_TO_METER, 2);
-        keB += 0.5 * iProp * dot3(b.omega, b.omega);
-      }
-      return keA + keB;
+    const effAlong = (axis) => {
+      const rAx = cross3(rAM, axis);
+      const rBx = cross3(rBM, axis);
+      const angA = dot3(cross3(m3MulVec(a.inertiaInvWorld, rAx), rAM), axis);
+      const angB = isCharB ? dot3(cross3(m3MulVec(invIB, rBx), rBM), axis) : 0;
+      return invMA + invMB + angA + angB;
     };
-    const kePre = kePair();
+
+    c.invMA = invMA;
+    c.invMB = invMB;
+    c.effInvNormal = effAlong(n);
+
+    // Orthonormal tangent basis (t1, t2) for exact 3D Coulomb friction cone
+    const refAxis = Math.abs(n[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
+    c.t1 = norm3(cross3(refAxis, n), [0, 0, 1]);
+    c.t2 = norm3(cross3(n, c.t1), [0, 1, 0]);
+    c.effInvT1 = effAlong(c.t1);
+    c.effInvT2 = effAlong(c.t2);
+
+    const vAM0 = add3(scale3(a.vel, STUD_TO_METER), cross3(a.omega, rAM));
+    const vBM0 = add3(scale3(b.vel, STUD_TO_METER), cross3(b.omega, rBM));
+    const vn0 = dot3(sub3(vBM0, vAM0), n);
+
+    // Measure initial impact KE & target Newton restitution velocity once before PGS iterations
+    c.vBias = vn0 < -0.55 ? -c.restitution * vn0 : 0;
+    c.jnAccum = 0;
+    c.jt1Accum = 0;
+    c.jt2Accum = 0;
+    c.kePre = this._pairKineticEnergy(a, b, isCharB);
+  }
+
+  _pairKineticEnergy(a, b, isCharB) {
+    const va = scale3(a.vel, STUD_TO_METER);
+    const vb = scale3(b.vel, STUD_TO_METER);
+    const keA = 0.5 * a.massKg * dot3(va, va) + 0.5 * dot3(a.omega, m3MulVec(a.inertiaWorld, a.omega));
+    let keB = 0.5 * b.massKg * dot3(vb, vb);
+    if (isCharB) {
+      keB += 0.5 * dot3(b.omega, m3MulVec(b.inertiaWorld, b.omega));
+    } else {
+      const iProp = 0.4 * b.massKg * Math.pow(b.radius * STUD_TO_METER, 2);
+      keB += 0.5 * iProp * dot3(b.omega, b.omega);
+    }
+    return keA + keB;
+  }
+
+  _resolveContactImpulsePGS(c) {
+    if (c.effInvNormal < 1e-8) return;
+    const isCharB = c.kind === "char-char";
+    const a = c.a;
+    const b = c.b;
+    const n = c.normal;
+    const rAM = c.rAM;
+    const rBM = c.rBM;
+    const invMA = c.invMA;
+    const invMB = c.invMB;
     const lIntA = a.lastLInt || [0, 0, 0];
     const lIntB = isCharB ? (b.lastLInt || [0, 0, 0]) : null;
 
-    // Apply normal impulse: A gets -jNormalVec, B gets +jNormalVec
-    a.vel = addScaled3(a.vel, scale3(jNormalVec, -invMA), METER_TO_STUD);
-    b.vel = addScaled3(b.vel, scale3(jNormalVec, invMB), METER_TO_STUD);
-    a.angMomentum = sub3(a.angMomentum, cross3(rAM, jNormalVec));
-    a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, lIntA)), 32);
-    if (isCharB) {
-      b.angMomentum = add3(b.angMomentum, cross3(rBM, jNormalVec));
-      b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, lIntB)), 32);
-    } else {
-      // Sphere rotational friction
-      const iProp = 0.4 * b.massKg * Math.pow(b.radius * STUD_TO_METER, 2);
-      b.omega = clampLen3(addScaled3(b.omega, cross3(rBM, jNormalVec), 1 / Math.max(1e-4, iProp)), 32);
-    }
+    // 1. Normal impulse with PGS clamping (jnAccum >= 0)
+    const vAM = add3(scale3(a.vel, STUD_TO_METER), cross3(a.omega, rAM));
+    const vBM = add3(scale3(b.vel, STUD_TO_METER), cross3(b.omega, rBM));
+    const vn = dot3(sub3(vBM, vAM), n);
+    const dJnRaw = -(vn - c.vBias) / c.effInvNormal;
+    const maxJn = Math.max(a.massKg, b.massKg) * 48;
+    const newJn = clamp(c.jnAccum + dJnRaw, 0, maxJn);
+    const dJn = newJn - c.jnAccum;
+    c.jnAccum = newJn;
 
-    // Tangential Coulomb friction impulse
-    const vAM2 = add3(scale3(a.vel, STUD_TO_METER), cross3(a.omega, rAM));
-    const vBM2 = add3(scale3(b.vel, STUD_TO_METER), cross3(b.omega, rBM));
-    const vRel2 = sub3(vBM2, vAM2);
-    const vtVec = sub3(vRel2, scale3(n, dot3(vRel2, n)));
-    const vtMag = len3(vtVec);
-    let jtMag = 0;
-
-    if (vtMag > 1e-4) {
-      const t = scale3(vtVec, 1 / vtMag);
-      const rAxT = cross3(rAM, t);
-      const rBxT = cross3(rBM, t);
-      const tAngA = dot3(cross3(m3MulVec(a.inertiaInvWorld, rAxT), rAM), t);
-      const tAngB = isCharB ? dot3(cross3(m3MulVec(invIB, rBxT), rBM), t) : 0;
-      const tInvMass = invMA + invMB + tAngA + tAngB;
-      jtMag = clamp(-vtMag / Math.max(1e-6, tInvMass), -c.friction * jnClamped, c.friction * jnClamped);
-      const jtVec = scale3(t, jtMag);
-      a.vel = addScaled3(a.vel, scale3(jtVec, -invMA), METER_TO_STUD);
-      b.vel = addScaled3(b.vel, scale3(jtVec, invMB), METER_TO_STUD);
-      a.angMomentum = sub3(a.angMomentum, cross3(rAM, jtVec));
-      a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, lIntA)), 32);
+    if (Math.abs(dJn) > 1e-8) {
+      const jVec = scale3(n, dJn);
+      a.vel = addScaled3(a.vel, scale3(jVec, -invMA), METER_TO_STUD);
+      b.vel = addScaled3(b.vel, scale3(jVec, invMB), METER_TO_STUD);
+      a.angMomentum = sub3(a.angMomentum, cross3(rAM, jVec));
+      a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, lIntA)), 48);
       if (isCharB) {
-        b.angMomentum = add3(b.angMomentum, cross3(rBM, jtVec));
-        b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, lIntB)), 32);
+        b.angMomentum = add3(b.angMomentum, cross3(rBM, jVec));
+        b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, lIntB)), 48);
+      } else {
+        const iProp = 0.4 * b.massKg * Math.pow(b.radius * STUD_TO_METER, 2);
+        b.omega = clampLen3(addScaled3(b.omega, cross3(rBM, jVec), 1 / Math.max(1e-4, iProp)), 48);
       }
     }
 
-    // Track exact total pair kinetic energy dissipated by inelastic restitution & friction
-    const kePost = kePair();
-    this.telemetry.energyDissipatedJ += Math.max(0, kePre - kePost);
-    this.telemetry.totalImpulsesNs += jnClamped;
+    // 2. 2D Tangential Coulomb friction impulse cone (||jt|| <= mu * jnAccum)
+    if (c.jnAccum > 1e-6 && c.friction > 1e-4) {
+      const vAM2 = add3(scale3(a.vel, STUD_TO_METER), cross3(a.omega, rAM));
+      const vBM2 = add3(scale3(b.vel, STUD_TO_METER), cross3(b.omega, rBM));
+      const vRel2 = sub3(vBM2, vAM2);
+      const vt1 = dot3(vRel2, c.t1);
+      const vt2 = dot3(vRel2, c.t2);
+      let newT1 = c.jt1Accum - vt1 / Math.max(1e-6, c.effInvT1);
+      let newT2 = c.jt2Accum - vt2 / Math.max(1e-6, c.effInvT2);
+      const maxFt = c.friction * c.jnAccum;
+      const tMag = Math.hypot(newT1, newT2);
+      if (tMag > maxFt && tMag > 1e-9) {
+        const sc = maxFt / tMag;
+        newT1 *= sc;
+        newT2 *= sc;
+      }
+      const dJt1 = newT1 - c.jt1Accum;
+      const dJt2 = newT2 - c.jt2Accum;
+      c.jt1Accum = newT1;
+      c.jt2Accum = newT2;
 
-    // Trigger full-body inertial reactions once per contact per substep
-    if (recordEvent && jnClamped > 0.5) {
+      if (Math.abs(dJt1) > 1e-8 || Math.abs(dJt2) > 1e-8) {
+        const jtVec = add3(scale3(c.t1, dJt1), scale3(c.t2, dJt2));
+        a.vel = addScaled3(a.vel, scale3(jtVec, -invMA), METER_TO_STUD);
+        b.vel = addScaled3(b.vel, scale3(jtVec, invMB), METER_TO_STUD);
+        a.angMomentum = sub3(a.angMomentum, cross3(rAM, jtVec));
+        a.omega = clampLen3(m3MulVec(a.inertiaInvWorld, sub3(a.angMomentum, lIntA)), 48);
+        if (isCharB) {
+          b.angMomentum = add3(b.angMomentum, cross3(rBM, jtVec));
+          b.omega = clampLen3(m3MulVec(b.inertiaInvWorld, sub3(b.angMomentum, lIntB)), 48);
+        }
+      }
+    }
+  }
+
+  _finalizeContactEvents(c) {
+    const isCharB = c.kind === "char-char";
+    const a = c.a;
+    const b = c.b;
+    const jn = c.jnAccum;
+    const kePost = this._pairKineticEnergy(a, b, isCharB);
+    this.telemetry.energyDissipatedJ += Math.max(0, c.kePre - kePost);
+    this.telemetry.totalImpulsesNs += jn;
+
+    if (jn > 0.5) {
+      const n = c.normal;
+      const jNormalVec = scale3(n, jn);
+      const jtMag = Math.hypot(c.jt1Accum, c.jt2Accum);
       this.contactEvents.push({
         kind: c.kind,
         aId: a.id,
@@ -1105,14 +1172,14 @@ export class PhysicsWorld {
         partA: c.partA,
         partB: c.partB,
         point: [...c.point],
-        normal: [...c.normal],
+        normal: [...n],
         penetration: c.penetration,
-        impulseNs: jnClamped,
-        frictionNs: Math.abs(jtMag),
+        impulseNs: jn,
+        frictionNs: jtMag,
       });
-      a.activeContacts.push({ point: [...c.point], normal: scale3(n, -1), part: c.partA, otherId: b.id, impulseNs: jnClamped });
+      a.activeContacts.push({ point: [...c.point], normal: scale3(n, -1), part: c.partA, otherId: b.id, impulseNs: jn });
       if (isCharB) {
-        b.activeContacts.push({ point: [...c.point], normal: [...n], part: c.partB, otherId: a.id, impulseNs: jnClamped });
+        b.activeContacts.push({ point: [...c.point], normal: [...n], part: c.partB, otherId: a.id, impulseNs: jn });
       }
       if (this.enableReaction) {
         applyFullBodyReaction(a, c.partA, scale3(jNormalVec, -1), c.point);
@@ -1123,27 +1190,100 @@ export class PhysicsWorld {
     }
   }
 
-  _resolveContactPosition(c) {
-    const SLOP = 0.015;
+  _resolveContactsPositionNGS(contacts, iters = this.positionIterations) {
+    const SLOP = 0.012;
     const PERCENT = 0.72;
-    const pen = c.penetration - SLOP;
-    if (pen <= 0) return;
+    const touched = new Set();
 
-    const a = c.a;
-    const b = c.b;
-    const isCharB = c.kind === "char-char";
-    const invMA = 1 / a.massKg;
-    const invMB = 1 / b.massKg;
-    const maxDisp = Math.min(0.45, pen * PERCENT);
-    const corrMag = maxDisp / (invMA + invMB);
-    const corr = scale3(c.normal, corrMag);
-    a.rootPos = addScaled3(a.rootPos, corr, -invMA);
-    updateCharacterGeometry(a);
-    if (isCharB) {
-      b.rootPos = addScaled3(b.rootPos, corr, invMB);
-      updateCharacterGeometry(b);
-    } else {
-      b.pos = addScaled3(b.pos, corr, invMB);
+    for (let iter = 0; iter < iters; iter++) {
+      let maxIterPen = 0;
+      for (const c of contacts) {
+        const a = c.a;
+        const b = c.b;
+        const isCharB = c.kind === "char-char";
+        // When bodies already have a strong separating velocity from elastic restitution impulse
+        // and overlap is tiny (< 0.055st), allow natural kinematic separation on the next substep
+        // so orbital angular momentum (r x mv) is preserved without position-projection drift.
+        if (c.vBias > 1.2 && c.penetration < 0.055) continue;
+        let normal = c.normal;
+        let pen = 0;
+
+        if (isCharB) {
+          const ca = a.capsules[c.capIdxA];
+          const cb = b.capsules[c.capIdxB];
+          if (!ca || !cb) continue;
+          const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
+          const minR = ca.radius + cb.radius;
+          if (res.distSq >= minR * minR) continue;
+          const d = Math.sqrt(Math.max(0, res.distSq));
+          pen = minR - d;
+          normal = d > 1e-6 ? scale3(sub3(res.c2, res.c1), 1 / d) : c.normal;
+        } else {
+          const cap = a.capsules[c.capIdxA];
+          if (!cap) continue;
+          const cp = closestPointSegmentToPoint(cap.a, cap.b, b.pos);
+          const diff = sub3(b.pos, cp);
+          const d = len3(diff);
+          const minR = cap.radius + b.radius;
+          if (d >= minR) continue;
+          pen = minR - d;
+          normal = d > 1e-6 ? scale3(diff, 1 / d) : c.normal;
+        }
+
+        const corrPen = pen - SLOP;
+        if (corrPen <= 0) continue;
+        if (corrPen > maxIterPen) maxIterPen = corrPen;
+
+        const invMA = 1 / a.massKg;
+        const invMB = 1 / b.massKg;
+        const maxDisp = Math.min(0.45, corrPen * PERCENT);
+        const corrMag = maxDisp / (invMA + invMB);
+        const corr = scale3(normal, corrMag);
+        a.rootPos = addScaled3(a.rootPos, corr, -invMA);
+        if (a.rootPos[1] < this.groundY + 0.5) a.rootPos[1] = this.groundY + 0.5;
+        updateCharacterGeometry(a);
+        touched.add(a);
+        if (isCharB) {
+          b.rootPos = addScaled3(b.rootPos, corr, invMB);
+          if (b.rootPos[1] < this.groundY + 0.5) b.rootPos[1] = this.groundY + 0.5;
+          updateCharacterGeometry(b);
+          touched.add(b);
+        } else {
+          b.pos = addScaled3(b.pos, corr, invMB);
+          if (b.pos[1] < this.groundY + b.radius) b.pos[1] = this.groundY + b.radius;
+        }
+      }
+      if (maxIterPen < 0.004) break;
+    }
+    return touched;
+  }
+
+  _resolvePostGroundOverlap(contacts) {
+    // One lightweight horizontal-biased separation pass if ground clamping re-created overlap
+    for (const c of contacts) {
+      if (c.kind !== "char-char") continue;
+      const ca = c.a.capsules[c.capIdxA];
+      const cb = c.b.capsules[c.capIdxB];
+      if (!ca || !cb) continue;
+      const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
+      const minR = ca.radius + cb.radius;
+      if (res.distSq >= minR * minR) continue;
+      const d = Math.sqrt(Math.max(0, res.distSq));
+      const pen = minR - d - 0.003;
+      if (pen <= 0) continue;
+      let n = d > 1e-6 ? scale3(sub3(res.c2, res.c1), 1 / d) : c.normal;
+      // Keep grounded feet from being pushed below floor by keeping vertical bias >= 0 when grounded
+      if (c.a.grounded && n[1] > 0) n = norm3([n[0], 0, n[2]], [1, 0, 0]);
+      const invMA = 1 / c.a.massKg;
+      const invMB = 1 / c.b.massKg;
+      const corrMag = Math.min(0.25, pen * 0.8) / (invMA + invMB);
+      const corr = scale3(n, corrMag);
+      c.a.rootPos = addScaled3(c.a.rootPos, corr, -invMA);
+      c.b.rootPos = addScaled3(c.b.rootPos, corr, invMB);
+      if (c.a.grounded) c.a.rootPos[1] = Math.max(c.a.rootPos[1], c.a.restRootY * 0.5);
+      if (c.b.grounded) c.b.rootPos[1] = Math.max(c.b.rootPos[1], c.b.restRootY * 0.5);
+      updateCharacterGeometry(c.a);
+      updateCharacterGeometry(c.b);
     }
   }
 
@@ -1233,7 +1373,7 @@ export class PhysicsWorld {
         // Only apply ground torque when strongly tilted or tumbling; upright stance keeps clean foot support
         const up = rotateVecQ([0, 1, 0], ch.rootQuat);
         if (up[1] < 0.85) {
-          ch.omega = clampLen3(m3MulVec(ch.inertiaInvWorld, ch.angMomentum), 24);
+          ch.omega = clampLen3(m3MulVec(ch.inertiaInvWorld, sub3(ch.angMomentum, ch.lastLInt || [0, 0, 0])), 24);
         } else {
           // Upright ground stabilization torque dissipates residual flip angular velocity safely
           ch.angMomentum = scale3(ch.angMomentum, Math.exp(-dt * 10));

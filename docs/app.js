@@ -15,9 +15,12 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   applyCameraPreset,
+  createEventBurstFX,
   createPhysicsOverlay,
   createR15Rig,
   createStudioEnvironment,
+  createSummonedProp,
+  normalizePropKind,
 } from "./engine/r15-rig.js";
 import {
   eulerDegToQuat,
@@ -28,24 +31,13 @@ import {
 import {
   DEFAULT_PHYSICS_OPTIONS,
   solvePhysicsAnimation,
+  solveTwoCharacterPhysicsAnimation,
 } from "./engine/physics-solver.js";
 import {
   executeValidateR15Poses,
   repairBlockingPoses,
 } from "./engine/pose-tools.js";
 import { generateFbxAscii } from "./engine/fbx-exporter.js";
-import {
-  PhysicsVideoLab,
-  TEST_SCENARIOS,
-  TWO_CHAR_SCENARIOS,
-  runAllScenarios,
-  runAllTwoCharScenarios,
-} from "./engine/video-lab.js";
-import {
-  POSE_PRESETS,
-  POSE_PRESET_KEYS,
-  coordinateTwoCharacterInteraction,
-} from "./engine/two-char-coordinator.js";
 
 /* ==========================================================================
    1. Storage Keys, Mood Profiles & Constants
@@ -234,12 +226,17 @@ const state = {
   lastPoseScore: null,
   lastToolCalls: [],
 
-  // Active animation data (full real 16-bone R15 SyncedAnimation)
+  // Active animation data (full real 16-bone R15 SyncedAnimation + optional target char & markers)
   activeSessionId: null,
   solvedAnimation: null,
   rawAnimation: null,
   physicsReport: null,
   blockingPoses: null,
+  targetSolvedAnimation: null,
+  targetRawAnimation: null,
+  targetPhysicsReport: null,
+  targetBlockingPoses: null,
+  markers: [],
   viewMode: "physics", // physics | raw
   savedForCurrent: false,
 
@@ -294,7 +291,6 @@ const dom = {
 
   // Welcome
   btnGetStarted: $("btn-get-started"),
-  btnOpenLabWelcome: $("btn-open-lab-welcome"),
 
   // Model Settings
   apikeyForm: $("apikey-form"),
@@ -306,7 +302,6 @@ const dom = {
   // Sidebar
   btnModeCompose: $("btn-mode-compose"),
   btnModeStudio: $("btn-mode-studio"),
-  btnModeLab: $("btn-mode-lab"),
   btnNewSession: $("btn-new-session"),
   savedList: $("saved-list"),
   savedCount: $("saved-count"),
@@ -327,74 +322,6 @@ const dom = {
   viewCompose: $("view-compose"),
   viewPreview: $("view-preview"),
   viewStudio: $("view-studio"),
-  viewLab: $("view-lab"),
-
-  // Physics Lab
-  labCanvas: $("lab-canvas"),
-  labViewport: $("lab-viewport"),
-  labScenarioSelect: $("lab-scenario-select"),
-  labScenarioCat: $("lab-scenario-cat"),
-  labScenarioDesc: $("lab-scenario-desc"),
-  labCamBtns: Array.from(document.querySelectorAll("[data-lab-cam]")),
-  btnLabPlay: $("btn-lab-play"),
-  btnLabRestart: $("btn-lab-restart"),
-  labSpeedSelect: $("lab-speed-select"),
-  labOvCom: $("lab-ov-com"),
-  labOvVel: $("lab-ov-vel"),
-  labOvOmega: $("lab-ov-omega"),
-  labOvContacts: $("lab-ov-contacts"),
-  labOvImpulses: $("lab-ov-impulses"),
-  labOvCapsules: $("lab-ov-capsules"),
-  labOvGhost: $("lab-ov-ghost"),
-  labTabBtns: Array.from(document.querySelectorAll("[data-lab-tab]")),
-  labCoordPanel: $("lab-coordinator-panel"),
-  coordAStartPose: $("coord-a-start-pose"),
-  coordAEndPose: $("coord-a-end-pose"),
-  coordAMass: $("coord-a-mass"),
-  coordAScale: $("coord-a-scale"),
-  coordAMode: $("coord-a-mode"),
-  coordAVy: $("coord-a-vy"),
-  coordASx: $("coord-a-sx"),
-  coordASz: $("coord-a-sz"),
-  coordAEx: $("coord-a-ex"),
-  coordAEz: $("coord-a-ez"),
-  coordBStartPose: $("coord-b-start-pose"),
-  coordBEndPose: $("coord-b-end-pose"),
-  coordBMass: $("coord-b-mass"),
-  coordBScale: $("coord-b-scale"),
-  coordBMode: $("coord-b-mode"),
-  coordBVy: $("coord-b-vy"),
-  coordBSx: $("coord-b-sx"),
-  coordBSz: $("coord-b-sz"),
-  coordBEx: $("coord-b-ex"),
-  coordBEz: $("coord-b-ez"),
-  coordInteraction: $("coord-interaction"),
-  coordDuration: $("coord-duration"),
-  btnCoordSolve: $("btn-coord-solve"),
-  btnCoordRecord: $("btn-coord-record"),
-  btnCoordExport: $("btn-coord-export"),
-  coordSummary: $("coord-summary"),
-  labStatTime: $("lab-stat-time"),
-  labStatContacts: $("lab-stat-contacts"),
-  labStatPen: $("lab-stat-pen"),
-  labStatEnergy: $("lab-stat-energy"),
-  labStatDiss: $("lab-stat-diss"),
-  labStatAngMom: $("lab-stat-angmom"),
-  labStatArea: $("lab-stat-area"),
-  labStatDrag: $("lab-stat-drag"),
-  labStatSub: $("lab-stat-sub"),
-  labStatOmega: $("lab-stat-omega"),
-  btnLabRunTests: $("btn-lab-run-tests"),
-  btnLabRecordOne: $("btn-lab-record-one"),
-  btnLabRecordBatch: $("btn-lab-record-batch"),
-  btnLabExportReport: $("btn-lab-export-report"),
-  labRecordStatus: $("lab-record-status"),
-  labAuditSection: $("lab-audit-section"),
-  labAuditSummary: $("lab-audit-summary"),
-  labFrSummary: $("lab-fr-summary"),
-  labAuditTbody: $("lab-audit-tbody"),
-  labGallerySection: $("lab-gallery-section"),
-  labVideoGallery: $("lab-video-gallery"),
 
   // Compose
   promptTextarea: $("prompt-textarea"),
@@ -527,6 +454,7 @@ const dom = {
   btnApplyRefine: $("btn-apply-refine"),
   exportCard: $("export-card"),
   btnExportFbx: $("btn-export-fbx"),
+  btnExportTargetFbx: $("btn-export-target-fbx"),
   btnExportJson: $("btn-export-json"),
   previewNotice: $("preview-notice"),
 
@@ -644,7 +572,6 @@ function applyTheme(theme) {
   dom.iconSun.classList.toggle("hidden", !isDark);
   dom.themeLabel.textContent = isDark ? "Light" : "Dark";
   if (envHandle) envHandle.setTheme(isDark);
-  if (physicsLab) physicsLab.setTheme(isDark);
 }
 
 function loadSessions() {
@@ -681,8 +608,12 @@ let scene = null;
 let camera = null;
 let controls = null;
 let rig = null;
+let targetRig = null;
 let physicsOverlay = null;
+let targetPhysicsOverlay = null;
+let eventBurstFX = null;
 let envHandle = null;
+const summonedPropCache = new Map();
 
 function ensureThreeScene() {
   if (renderer) return;
@@ -690,33 +621,56 @@ function ensureThreeScene() {
   scene = new THREE.Scene();
   envHandle = createStudioEnvironment(scene, state.theme === "dark");
 
-  rig = createR15Rig();
+  rig = createR15Rig("classic");
   scene.add(rig.root);
+
+  targetRig = createR15Rig("emerald");
+  targetRig.root.visible = false;
+  scene.add(targetRig.root);
 
   physicsOverlay = createPhysicsOverlay();
   scene.add(physicsOverlay.group);
+
+  targetPhysicsOverlay = createPhysicsOverlay();
+  scene.add(targetPhysicsOverlay.group);
+
+  eventBurstFX = createEventBurstFX(scene);
 
   const host = dom.threeCanvas.parentElement || dom.threeViewport;
   const w = Math.max(300, host.clientWidth || 800);
   const h = Math.max(260, host.clientHeight || 440);
 
-  camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 120);
+  camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 140);
+  // Detect software WebGL rasterizers (e.g. SwiftShader) to adapt render cost without changing scene visuals
+  let isSoftwareGl = false;
+  try {
+    const probeCanvas = document.createElement("canvas");
+    const probeGl = probeCanvas.getContext("webgl2") || probeCanvas.getContext("webgl");
+    const dbg = probeGl?.getExtension("WEBGL_debug_renderer_info");
+    const rName = dbg ? String(probeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
+    isSoftwareGl = /SwiftShader|llvmpipe|Software Rasterizer/i.test(rName);
+  } catch {
+    isSoftwareGl = false;
+  }
+
   renderer = new THREE.WebGLRenderer({
     canvas: dom.threeCanvas,
-    antialias: true,
+    antialias: !isSoftwareGl,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.minDistance = 4.2;
-  controls.maxDistance = 24;
+  controls.maxDistance = 42;
   controls.maxPolarAngle = Math.PI * 0.49;
 
   applyCameraPreset(camera, controls, state.cameraPreset);
@@ -724,6 +678,98 @@ function ensureThreeScene() {
   const resizeObserver = new ResizeObserver(() => resizeThreeViewport());
   resizeObserver.observe(dom.threeViewport);
   if (dom.studioViewport) resizeObserver.observe(dom.studioViewport);
+}
+
+function clearSummonedProps() {
+  for (const entry of summonedPropCache.values()) {
+    entry.mesh.parent?.remove(entry.mesh);
+  }
+  summonedPropCache.clear();
+}
+
+function updateSummonedProps(time) {
+  if (!rig || !targetRig) return;
+  const markers = Array.isArray(state.markers) ? state.markers : [];
+  const activeProps = new Map();
+
+  for (const m of markers) {
+    if (!m?.prop) continue;
+    const owner = m.character === "target" && targetRig.root.visible ? "target" : "primary";
+    const hand = m.hand === "LeftHand" ? "LeftHand" : "RightHand";
+    const kind = normalizePropKind(m.prop);
+    const key = `${owner}:${hand}:${kind}`;
+    if (time >= m.time) {
+      const prev = activeProps.get(key);
+      if (!prev || m.time >= prev.time) {
+        activeProps.set(key, { owner, hand, kind, time: m.time });
+      }
+    }
+  }
+
+  for (const [key, entry] of summonedPropCache.entries()) {
+    entry.mesh.visible = false;
+  }
+
+  for (const [key, info] of activeProps.entries()) {
+    let entry = summonedPropCache.get(key);
+    if (!entry) {
+      const ownerRig = info.owner === "target" ? targetRig : rig;
+      const joint = ownerRig.joints?.[info.hand] || ownerRig.joints?.RightHand;
+      if (!joint) continue;
+      const mesh = createSummonedProp(info.kind);
+      // Offset cleanly into the palm socket pointing outward from hand
+      mesh.position.set(0, -0.24, -0.1);
+      joint.add(mesh);
+      entry = { mesh };
+      summonedPropCache.set(key, entry);
+    }
+    const elapsed = Math.max(0, time - info.time);
+    const p = Math.min(1, elapsed / 0.18);
+    // Crisp pop-in scale with slight heroic overshoot
+    const s = p < 1 ? 1 + 0.22 * Math.sin(p * Math.PI) * p : 1;
+    const scale = Math.max(0.05, p * s);
+    entry.mesh.scale.setScalar(scale);
+    entry.mesh.visible = true;
+  }
+}
+
+function getCameraOptsForCurrentScene() {
+  const primAnim = state.solvedAnimation;
+  const targetAnim = state.targetSolvedAnimation;
+  if (!primAnim && !targetAnim) return null;
+
+  let minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+  let minY = 0, maxY = 4.8;
+
+  const scanTrack = (kfs) => {
+    if (!Array.isArray(kfs) || kfs.length === 0) return;
+    for (let i = 0; i < kfs.length; i++) {
+      const lt = kfs[i].poses?.find((p) => p.joint === "LowerTorso");
+      if (lt?.position) {
+        minX = Math.min(minX, lt.position[0]);
+        maxX = Math.max(maxX, lt.position[0]);
+        minZ = Math.min(minZ, lt.position[2]);
+        maxZ = Math.max(maxZ, lt.position[2]);
+        minY = Math.min(minY, Math.max(0, lt.position[1]));
+        maxY = Math.max(maxY, 2.25 + lt.position[1] + 2.8);
+      }
+    }
+  };
+  scanTrack(primAnim?.keyframes);
+  scanTrack(targetAnim?.keyframes);
+
+  const spanX = maxX - minX + 3.2;
+  const spanZ = maxZ - minZ + 3.2;
+  const maxSpread = Math.max(spanX, spanZ);
+  if (!targetAnim && maxY <= 5.2 && maxSpread <= 5.6) return null;
+
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const heightNeeded = Math.max(4.8, maxY - minY);
+  const centerY = Math.max(2.3, minY + heightNeeded * 0.45);
+  const heightScale = (heightNeeded * 1.48) / 11.5;
+  const distScale = Math.max(1.25, Math.min(3.5, Math.max(maxSpread / 5.4, heightScale)));
+  return { target: [cx, centerY, cz], distanceScale: distScale };
 }
 
 function mountCanvasIn(container) {
@@ -747,6 +793,11 @@ function resizeThreeViewport() {
 function getActiveAnimation() {
   if (state.viewMode === "raw" && state.rawAnimation) return state.rawAnimation;
   return state.solvedAnimation;
+}
+
+function getActiveTargetAnimation() {
+  if (state.viewMode === "raw" && state.targetRawAnimation) return state.targetRawAnimation;
+  return state.targetSolvedAnimation;
 }
 
 /* ==========================================================================
@@ -779,9 +830,9 @@ function sanitizeBlockingPoses(rawPoses, duration) {
                 : [0, 0, 0];
               const pos = Array.isArray(p.position)
                 ? [
-                    clampNum(p.position[0], -4, 4),
-                    clampNum(p.position[1], -3, 6),
-                    clampNum(p.position[2], -6, 6),
+                    clampNum(p.position[0], -10, 10),
+                    clampNum(p.position[1], -3, 10),
+                    clampNum(p.position[2], -10, 10),
                   ]
                 : undefined;
               return {
@@ -805,6 +856,7 @@ function sanitizeBlockingPoses(rawPoses, duration) {
         name: typeof kf?.name === "string" ? kf.name.slice(0, 32) : `Pose_${idx + 1}`,
         ...(Object.keys(contacts).length ? { contacts } : {}),
         ...(typeof kf?.airborne === "boolean" ? { airborne: kf.airborne } : {}),
+        ...(kf?.teleport === true ? { teleport: true } : {}),
         poses,
       };
     })
@@ -822,6 +874,41 @@ function sanitizeBlockingPoses(rawPoses, duration) {
     }
   }
   return cleaned;
+}
+
+function sanitizeMarkers(rawMarkers, duration) {
+  if (!Array.isArray(rawMarkers)) return [];
+  const validEffects = new Set(["summon", "teleport", "impact", "launch", "none"]);
+  return rawMarkers
+    .filter((m) => m && Number.isFinite(Number(m.time)))
+    .slice(0, 24)
+    .map((m, idx) => {
+      const time = Math.max(0, Math.min(duration, Number(m.time)));
+      const name = typeof m.name === "string" && m.name.trim()
+        ? m.name.trim().slice(0, 48)
+        : `Marker_${idx + 1}`;
+      const character = m.character === "target" ? "target" : "primary";
+      const prop = typeof m.prop === "string" && m.prop.trim()
+        ? normalizePropKind(m.prop.trim())
+        : null;
+      const hand = m.hand === "LeftHand" ? "LeftHand" : "RightHand";
+      const lowerEff = String(m.effect || "").toLowerCase();
+      let effect = validEffects.has(lowerEff) ? lowerEff : "none";
+      if (effect === "none") {
+        if (/teleport|blink|vanish|dash/.test(name.toLowerCase())) effect = "teleport";
+        else if (/summon|dagger|sword|blade|weapon|conjure/.test(name.toLowerCase()) || prop) effect = "summon";
+        else if (/launch|uppercut|lift/.test(name.toLowerCase())) effect = "launch";
+        else if (/strike|impact|hit|slash|finish/.test(name.toLowerCase())) effect = "impact";
+      }
+      return {
+        time: Math.round(time * 1000) / 1000,
+        name,
+        character,
+        ...(prop ? { prop, hand } : {}),
+        effect,
+      };
+    })
+    .sort((a, b) => a.time - b.time);
 }
 
 function clampNum(v, min, max) {
@@ -904,7 +991,15 @@ function syncFpsControls(fps) {
   });
 }
 
-async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onToolStatus }) {
+async function draftPosesWithGemini({
+  prompt,
+  mood,
+  duration,
+  existingPoses,
+  existingTargetPoses,
+  existingMarkers,
+  onToolStatus,
+}) {
   const model = getModel();
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
 
@@ -922,6 +1017,8 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onT
       duration,
       model,
       existingPoses: existingPoses || null,
+      existingTargetPoses: existingTargetPoses || null,
+      existingMarkers: existingMarkers?.length ? existingMarkers : null,
       physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
       stream: true,
     }),
@@ -999,20 +1096,49 @@ async function draftPosesWithGemini({ prompt, mood, duration, existingPoses, onT
     jsonStart >= 0 && jsonEnd > jsonStart ? stripped.slice(jsonStart, jsonEnd + 1) : stripped;
 
   const parsed = JSON.parse(jsonCandidate);
-  const sanitized = sanitizeBlockingPoses(parsed.blockingPoses, duration);
-  const repaired = repairBlockingPoses(sanitized, {
+  const rawTargetPoses =
+    parsed.targetBlockingPoses ||
+    parsed.secondaryPoses ||
+    parsed.targetPoses ||
+    parsed.target?.blockingPoses ||
+    (Array.isArray(parsed.characters) && parsed.characters[1]?.blockingPoses) ||
+    null;
+  const hasTwoChars = Array.isArray(rawTargetPoses) && rawTargetPoses.length >= 2;
+  const repairOpts = {
     ...DEFAULT_PHYSICS_OPTIONS,
     ...profile.physics,
     ...(state.physicsOverrides || {}),
-  });
+    ...(hasTwoChars ? { maxAirHeight: 9.0 } : {}),
+  };
+
+  const sanitized = sanitizeBlockingPoses(parsed.blockingPoses, duration);
+  const repaired = repairBlockingPoses(sanitized, repairOpts);
+
+  let targetBlockingPoses = null;
+  let totalFixes = repaired.fixes || 0;
+  if (hasTwoChars) {
+    try {
+      const sanitizedTarget = sanitizeBlockingPoses(rawTargetPoses, duration);
+      const repairedTarget = repairBlockingPoses(sanitizedTarget, repairOpts);
+      targetBlockingPoses = repairedTarget.poses;
+      totalFixes += repairedTarget.fixes || 0;
+    } catch {
+      targetBlockingPoses = null;
+    }
+  }
+
+  const rawMarkers = parsed.markers || parsed.animationMarkers || parsed.events || [];
+  const markers = sanitizeMarkers(rawMarkers, duration);
 
   return {
     name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim().slice(0, 64) : "AI Motion",
     loop: typeof parsed.loop === "boolean" ? parsed.loop : false,
     blockingPoses: repaired.poses,
+    targetBlockingPoses,
+    markers,
     model: usedModel,
     poseScore: repaired.score,
-    poseFixes: repaired.fixes,
+    poseFixes: totalFixes,
     toolCallsUsed,
   };
 }
@@ -1038,7 +1164,18 @@ function renderMoodPhysicsInfo(moodKey = state.mood) {
   }
 }
 
-function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, customPhysics = null, fps = null }) {
+function runPhysicsSolve({
+  name,
+  duration,
+  loop,
+  mood,
+  blockingPoses,
+  targetBlockingPoses = null,
+  markers = [],
+  source,
+  customPhysics = null,
+  fps = null,
+}) {
   const profile = MOOD_PROFILES[mood] || MOOD_PROFILES.general;
   const safeFps = Math.max(12, Math.min(240, Math.round(Number(fps ?? state.currentFps) || 60)));
   state.currentFps = safeFps;
@@ -1047,22 +1184,54 @@ function runPhysicsSolve({ name, duration, loop, mood, blockingPoses, source, cu
     ...profile.physics,
     ...(customPhysics || state.physicsOverrides || {}),
   };
-  const result = solvePhysicsAnimation({
-    name,
-    duration,
-    loop,
-    priority: mood === "stealth" || (mood === "general" && loop) ? "Movement" : "Action",
-    source,
-    fps: safeFps,
-    bakeMode: "dense",
-    blockingPoses,
-    physics: mergedPhysics,
-  });
+  const priority = mood === "stealth" || (mood === "general" && loop) ? "Movement" : "Action";
+  const hasTarget = Array.isArray(targetBlockingPoses) && targetBlockingPoses.length >= 2;
+  const result = hasTarget
+    ? solveTwoCharacterPhysicsAnimation({
+        name,
+        duration,
+        loop,
+        priority,
+        source,
+        fps: safeFps,
+        bakeMode: "dense",
+        blockingPoses,
+        targetBlockingPoses,
+        markers: Array.isArray(markers) ? markers : [],
+        physics: mergedPhysics,
+      })
+    : solvePhysicsAnimation({
+        name,
+        duration,
+        loop,
+        priority,
+        source,
+        fps: safeFps,
+        bakeMode: "dense",
+        blockingPoses,
+        physics: mergedPhysics,
+      });
 
   state.solvedAnimation = result.solvedAnimation;
   state.rawAnimation = result.rawAnimation;
   state.physicsReport = result.physicsReport;
   state.blockingPoses = blockingPoses;
+
+  if (hasTarget) {
+    state.targetSolvedAnimation = result.targetSolvedAnimation;
+    state.targetRawAnimation = result.targetRawAnimation;
+    state.targetPhysicsReport = result.targetPhysicsReport;
+    state.targetBlockingPoses = targetBlockingPoses;
+  } else {
+    state.targetSolvedAnimation = null;
+    state.targetRawAnimation = null;
+    state.targetPhysicsReport = null;
+    state.targetBlockingPoses = null;
+  }
+
+  state.markers = Array.isArray(markers) ? markers : [];
+  clearSummonedProps();
+
   state.viewMode = "physics";
   state.currentTime = 0;
   state.playing = true;
@@ -1157,6 +1326,8 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
       mood,
       duration,
       existingPoses: isRefine ? state.blockingPoses : null,
+      existingTargetPoses: isRefine ? state.targetBlockingPoses : null,
+      existingMarkers: isRefine ? state.markers : null,
       onToolStatus: (msg) => {
         dom.generateLabel.textContent = "Tool check…";
         if (isRefine) dom.solvingLabel.textContent = msg;
@@ -1181,6 +1352,8 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
       loop: draft.loop,
       mood,
       blockingPoses: draft.blockingPoses,
+      targetBlockingPoses: draft.targetBlockingPoses,
+      markers: draft.markers,
       source: sourceLabel,
       fps: targetFps,
     });
@@ -1191,10 +1364,12 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
 
     const fixCount = Number(draft.poseFixes) || 0;
     const fixNote = fixCount > 0 ? ` Auto-repaired ${fixCount} joint/floor issue(s).` : "";
+    const dualNote = draft.targetBlockingPoses ? " Two characters synced." : "";
+    const markNote = draft.markers?.length ? ` ${draft.markers.length} marker(s) added.` : "";
     if (isRefine) {
-      showNotice(dom.previewNotice, `Updated poses and re-solved AeroPro physics at ${targetFps} FPS.${fixNote}`, "ok");
-    } else if (fixNote) {
-      showNotice(dom.previewNotice, `Pose score ${draft.poseScore}/100.${fixNote}`, "ok");
+      showNotice(dom.previewNotice, `Updated poses and re-solved AeroPro physics at ${targetFps} FPS.${dualNote}${markNote}${fixNote}`, "ok");
+    } else if (fixNote || dualNote || markNote) {
+      showNotice(dom.previewNotice, `Pose score ${draft.poseScore}/100.${dualNote}${markNote}${fixNote}`, "ok");
     }
 
     dom.refineCard.classList.add("hidden");
@@ -1322,14 +1497,11 @@ function triggerViewEnter(el) {
 
 function syncModeTabs() {
   const isStudio = state.studioView === "studio";
-  const isLab = state.studioView === "lab";
-  const isCompose = !isStudio && !isLab;
+  const isCompose = !isStudio;
   dom.btnModeCompose?.classList.toggle("active", isCompose);
   dom.btnModeCompose?.setAttribute("aria-selected", String(isCompose));
   dom.btnModeStudio?.classList.toggle("active", isStudio);
   dom.btnModeStudio?.setAttribute("aria-selected", String(isStudio));
-  dom.btnModeLab?.classList.toggle("active", isLab);
-  dom.btnModeLab?.setAttribute("aria-selected", String(isLab));
 }
 
 function setScreen(screen) {
@@ -1365,7 +1537,6 @@ function openComposeView() {
   dom.viewCompose.classList.remove("hidden");
   dom.viewPreview.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
-  dom.viewLab?.classList.add("hidden");
   dom.refineCard.classList.add("hidden");
   showNotice(dom.composeStatus, "", "");
   syncModeTabs();
@@ -1377,11 +1548,10 @@ function openPreviewView() {
   state.studioView = "preview";
   dom.viewCompose.classList.add("hidden");
   dom.viewStudio?.classList.add("hidden");
-  dom.viewLab?.classList.add("hidden");
   dom.viewPreview.classList.remove("hidden");
   ensureThreeScene();
   mountCanvasIn(dom.threeViewport);
-  applyCameraPreset(camera, controls, state.cameraPreset);
+  applyCameraPreset(camera, controls, state.cameraPreset, getCameraOptsForCurrentScene());
   syncModeTabs();
   syncPreviewUI();
   triggerViewEnter(dom.viewPreview);
@@ -1414,11 +1584,13 @@ function openStudioView(posesToLoad = null) {
   syncFpsControls(state.currentFps);
   dom.viewCompose.classList.add("hidden");
   dom.viewPreview.classList.add("hidden");
-  dom.viewLab?.classList.add("hidden");
   dom.viewStudio?.classList.remove("hidden");
   ensureThreeScene();
   mountCanvasIn(dom.studioViewport);
+  if (targetRig) targetRig.root.visible = false;
   physicsOverlay?.setVisible(false);
+  targetPhysicsOverlay?.setVisible(false);
+  eventBurstFX?.hideAll();
   applyCameraPreset(camera, controls, state.cameraPreset);
   syncModeTabs();
   renderStudioPoseList();
@@ -1428,425 +1600,20 @@ function openStudioView(posesToLoad = null) {
   closeMobileSidebar();
 }
 
-/* ---------- Deterministic Multi-Character Physics & Video Lab ---------- */
-let physicsLab = null;
-let labResizeObserver = null;
-let lastLabAuditReport = null;
-let lastLabAuditIsTwoChar = true;
-let lastBakedCoord = null;
-let labTab = "two_char"; // "two_char" | "coordinator" | "original"
-let labBusy = false;
-
-function getActiveLabList() {
-  return labTab === "original" ? TEST_SCENARIOS : TWO_CHAR_SCENARIOS;
-}
-
-function populateCoordinatorPresets() {
-  const selects = [
-    [dom.coordAStartPose, "sprint_lean"],
-    [dom.coordAEndPose, "push_extend"],
-    [dom.coordBStartPose, "guard_stance"],
-    [dom.coordBEndPose, "neutral"],
-  ];
-  for (const [el, defVal] of selects) {
-    if (!el || el.options.length > 0) continue;
-    for (const key of POSE_PRESET_KEYS) {
-      const opt = document.createElement("option");
-      opt.value = key;
-      opt.textContent = POSE_PRESETS[key]?.label || key;
-      el.appendChild(opt);
-    }
-    el.value = defVal;
-  }
-}
-
-function populateLabScenarios(forceRebuild = false) {
-  if (!dom.labScenarioSelect) return;
-  if (!forceRebuild && dom.labScenarioSelect.options.length > 0) return;
-  dom.labScenarioSelect.textContent = "";
-  const list = getActiveLabList();
-  const groups = new Map();
-  for (const sc of list) {
-    if (!groups.has(sc.category)) groups.set(sc.category, []);
-    groups.get(sc.category).push(sc);
-  }
-  for (const [cat, items] of groups.entries()) {
-    const og = document.createElement("optgroup");
-    og.label = cat;
-    for (const sc of items) {
-      const opt = document.createElement("option");
-      opt.value = String(sc.id);
-      opt.textContent = `#${String(sc.id).padStart(2, "0")} — ${sc.title}`;
-      og.appendChild(opt);
-    }
-    dom.labScenarioSelect.appendChild(og);
-  }
-}
-
-function getSelectedLabScenario() {
-  const list = getActiveLabList();
-  const defaultSc = labTab === "original" ? TEST_SCENARIOS[10] : TWO_CHAR_SCENARIOS[6];
-  const id = Number(dom.labScenarioSelect?.value || defaultSc.id);
-  return list.find((s) => s.id === id) || defaultSc;
-}
-
-function updateLabScenarioHeader(sc) {
-  if (!sc) return;
-  if (dom.labScenarioCat) dom.labScenarioCat.textContent = sc.category;
-  if (dom.labScenarioDesc) dom.labScenarioDesc.textContent = `${sc.duration.toFixed(1)}s deterministic simulation · ${sc.notes || "Rigid-body + capsule solver"}`;
-}
-
-function readCoordinatorConfig() {
-  const num = (el, fallback) => {
-    const v = Number(el?.value);
-    return Number.isFinite(v) ? v : fallback;
-  };
-  const modeA = dom.coordAMode?.value || "ground";
-  const modeB = dom.coordBMode?.value || "ground";
-  const scaleA = num(dom.coordAScale, 1.0);
-  const scaleB = num(dom.coordBScale, 0.92);
-  const vyA = num(dom.coordAVy, 0);
-  const vyB = num(dom.coordBVy, 0);
-  return {
-    duration: num(dom.coordDuration, 2.2),
-    interaction: dom.coordInteraction?.value || "collision",
-    charA: {
-      label: "Character A",
-      startPose: dom.coordAStartPose?.value || "sprint_lean",
-      endPose: dom.coordAEndPose?.value || "push_extend",
-      massKg: num(dom.coordAMass, 75),
-      bodyScale: scaleA,
-      mode: modeA,
-      launchVy: vyA,
-      startPos: [num(dom.coordASx, -5), modeA === "airborne" ? 4.5 : 2.25 * scaleA, num(dom.coordASz, 0)],
-      endPos: [num(dom.coordAEx, 4), modeA === "airborne" ? 4.5 : 2.25 * scaleA, num(dom.coordAEz, 0)],
-    },
-    charB: {
-      label: "Character B",
-      startPose: dom.coordBStartPose?.value || "guard_stance",
-      endPose: dom.coordBEndPose?.value || "neutral",
-      massKg: num(dom.coordBMass, 65),
-      bodyScale: scaleB,
-      mode: modeB,
-      launchVy: vyB,
-      startPos: [num(dom.coordBSx, 5), modeB === "airborne" ? 4.5 : 2.25 * scaleB, num(dom.coordBSz, 0)],
-      endPos: [num(dom.coordBEx, -4), modeB === "airborne" ? 4.5 : 2.25 * scaleB, num(dom.coordBEz, 0)],
-    },
-  };
-}
-
-function solveAndLoadCoordinator() {
-  const lab = ensurePhysicsLab();
-  if (!lab) return;
-  const cfg = readCoordinatorConfig();
-  const baked = coordinateTwoCharacterInteraction(cfg);
-  lastBakedCoord = baked;
-  lab.loadBakedInteraction(baked);
-  if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-  if (dom.labScenarioCat) dom.labScenarioCat.textContent = "Two-Char Coordinator";
-  if (dom.labScenarioDesc) dom.labScenarioDesc.textContent = `${cfg.interaction} · Before (ghost) vs After (coupled) playback`;
-  if (dom.coordSummary) {
-    const p = baked.prediction;
-    const s = baked.summary;
-    const contactTxt = s.firstContactTime !== null ? `${s.firstContactTime.toFixed(2)}s (${s.totalContacts} events)` : "none";
-    dom.coordSummary.textContent =
-      `Predicted approach: ${p.willLikelyInteract ? "CONTACT" : "MISS"} @ ${p.tClosest.toFixed(2)}s (min d=${p.minDistanceStuds.toFixed(2)}st) · ` +
-      `Actual contact: ${contactTxt} · Peak J=${s.peakImpulseNs} N·s · Max pen=${s.maxPenetrationStuds}st · ` +
-      `Deviation A=${s.maxDeviationAStuds}st / B=${s.maxDeviationBStuds}st · Dissipated=${s.energyDissipatedJ} J`;
-    dom.coordSummary.classList.remove("hidden");
-  }
-  setLabStatus(`Solved ${cfg.interaction} interaction (${baked.summary.frameCount} baked frames at ${baked.summary.sampleFps} FPS).`);
-}
-
-function switchLabTab(nextTab) {
-  labTab = nextTab;
-  dom.labTabBtns.forEach((btn) => {
-    const active = btn.dataset.labTab === nextTab;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
-  });
-  const isCoord = nextTab === "coordinator";
-  dom.labCoordPanel?.classList.toggle("hidden", !isCoord);
-  if (dom.labScenarioSelect) dom.labScenarioSelect.classList.toggle("hidden", isCoord);
-  if (dom.btnLabRunTests) {
-    dom.btnLabRunTests.textContent = nextTab === "original" ? "Run All 30 Tests" : "Run All 20 Two-Char Tests";
-  }
-  const lab = ensurePhysicsLab();
-  if (!lab) return;
-  if (isCoord) {
-    populateCoordinatorPresets();
-    if (lastBakedCoord) {
-      lab.loadBakedInteraction(lastBakedCoord);
-    } else {
-      solveAndLoadCoordinator();
-    }
-  } else {
-    populateLabScenarios(true);
-    const sc = nextTab === "original" ? TEST_SCENARIOS[10] : TWO_CHAR_SCENARIOS[6];
-    if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
-    updateLabScenarioHeader(sc);
-    lab.loadScenario(sc, nextTab === "two_char");
-  }
-  if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-}
-
-function onLabTelemetry(t) {
-  if (dom.labStatTime) dom.labStatTime.textContent = `${t.time.toFixed(2)} / ${t.duration.toFixed(2)}s`;
-  if (dom.labStatContacts) dom.labStatContacts.textContent = String(t.contacts);
-  if (dom.labStatPen) dom.labStatPen.textContent = `${t.maxPenetration.toFixed(3)} st`;
-  if (dom.labStatEnergy) dom.labStatEnergy.textContent = `${Math.round(t.energyJ)} J`;
-  if (dom.labStatDiss) dom.labStatDiss.textContent = `${Math.round(t.dissipatedJ)} J`;
-  if (dom.labStatAngMom) dom.labStatAngMom.textContent = `${t.angMomMag.toFixed(1)} N·m·s`;
-  if (dom.labStatArea) dom.labStatArea.textContent = `${t.areaM2.toFixed(2)} m²`;
-  if (dom.labStatDrag) dom.labStatDrag.textContent = `${t.dragN.toFixed(1)} N`;
-  if (dom.labStatSub) dom.labStatSub.textContent = String(t.substeps);
-  if (dom.labStatOmega) dom.labStatOmega.textContent = `${t.omegaMag.toFixed(1)} rad/s`;
-}
-
-function ensurePhysicsLab() {
-  if (physicsLab || !dom.labCanvas) return physicsLab;
-  populateCoordinatorPresets();
-  populateLabScenarios(true);
-  physicsLab = new PhysicsVideoLab(dom.labCanvas, onLabTelemetry);
-  physicsLab.setTheme(state.theme === "dark");
-  const initialSc = physicsLab.activeScenario || TWO_CHAR_SCENARIOS[6];
-  if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(initialSc.id);
-  updateLabScenarioHeader(initialSc);
-  if (dom.labViewport && !labResizeObserver) {
-    labResizeObserver = new ResizeObserver(() => physicsLab?.resize());
-    labResizeObserver.observe(dom.labViewport);
-  }
-  return physicsLab;
-}
-
-function openLabView() {
-  state.studioView = "lab";
-  dom.viewCompose.classList.add("hidden");
-  dom.viewPreview.classList.add("hidden");
-  dom.viewStudio?.classList.add("hidden");
-  dom.viewLab?.classList.remove("hidden");
-  const lab = ensurePhysicsLab();
-  if (lab) {
-    lab.setTheme(state.theme === "dark");
-    lab.resize();
-    lab.lastFrameMs = performance.now();
-  }
-  syncModeTabs();
-  triggerViewEnter(dom.viewLab);
-  closeMobileSidebar();
-}
-
-function setLabStatus(msg, show = true) {
-  if (!dom.labRecordStatus) return;
-  dom.labRecordStatus.textContent = msg;
-  dom.labRecordStatus.classList.toggle("hidden", !show || !msg);
-}
-
-function renderLabAuditReport(report, isTwoChar = false) {
-  lastLabAuditReport = report;
-  lastLabAuditIsTwoChar = isTwoChar;
-  if (!dom.labAuditSection || !dom.labAuditTbody) return;
-  dom.labAuditSection.classList.remove("hidden");
-  const total = report.results.length;
-  const passed = report.passed ?? report.results.filter((r) => r.passed).length;
-  const heading = dom.labAuditSection.querySelector("h2");
-  if (heading) {
-    heading.textContent = isTwoChar
-      ? "Two-Character Interaction Audit (20 Scenarios + Frame-Rate Independence)"
-      : "Verification Audit (30 Scenarios + Frame-Rate Independence)";
-  }
-  if (dom.labAuditSummary) {
-    dom.labAuditSummary.textContent = `${passed} / ${total} PASSED`;
-    dom.labAuditSummary.classList.toggle("has-fail", passed < total);
-  }
-  const fr = report.frameRateAudit;
-  if (dom.labFrSummary && fr) {
-    const status = fr.passed ? "PASS" : "CHECK";
-    dom.labFrSummary.textContent = `${fr.title || "Frame-Rate Independence (30 / 60 / 120 Hz)"}: ${status} · Max CoM divergence = ${Number(fr.maxComDiffStuds || 0).toFixed(4)} studs`;
-  }
-  dom.labAuditTbody.textContent = "";
-  const list = isTwoChar ? TWO_CHAR_SCENARIOS : TEST_SCENARIOS;
-  for (const r of report.results) {
-    const tr = document.createElement("tr");
-
-    const tdId = document.createElement("td");
-    tdId.textContent = `#${String(r.id).padStart(2, "0")}`;
-    tr.appendChild(tdId);
-
-    const tdTitle = document.createElement("td");
-    const titleBtn = document.createElement("button");
-    titleBtn.type = "button";
-    titleBtn.className = "btn btn-ghost btn-sm";
-    titleBtn.style.padding = "2px 6px";
-    titleBtn.style.textAlign = "left";
-    titleBtn.style.whiteSpace = "normal";
-    titleBtn.textContent = r.title;
-    titleBtn.addEventListener("click", () => {
-      const targetTab = isTwoChar ? "two_char" : "original";
-      if (labTab !== targetTab) switchLabTab(targetTab);
-      const sc = list.find((s) => s.id === r.id);
-      if (!sc) return;
-      const lab = ensurePhysicsLab();
-      if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
-      updateLabScenarioHeader(sc);
-      lab?.loadScenario(sc, isTwoChar);
-      if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-    });
-    tdTitle.appendChild(titleBtn);
-    tr.appendChild(tdTitle);
-
-    const tdCat = document.createElement("td");
-    tdCat.textContent = r.category;
-    tr.appendChild(tdCat);
-
-    const tdStatus = document.createElement("td");
-    const badge = document.createElement("span");
-    badge.className = `lab-status-badge ${r.passed ? "pass" : "fail"}`;
-    badge.textContent = r.passed ? "PASS" : "FAIL";
-    tdStatus.appendChild(badge);
-    tr.appendChild(tdStatus);
-
-    const tdMetrics = document.createElement("td");
-    tdMetrics.className = "lab-metrics-cell";
-    const m = r.metrics || {};
-    const metricParts = [
-      `maxPen=${Number(m.maxPenetrationStuds ?? 0).toFixed(3)}st`,
-      `jointViol=${Number(m.maxJointViolationDeg ?? 0).toFixed(2)}°`,
-      `contacts=${m.totalContactEvents ?? 0}`,
-      `diss=${Math.round(m.energyDissipatedJ ?? 0)}J`,
-      `subMax=${m.substepsMax ?? 1}`,
-    ];
-    if (isTwoChar) {
-      metricParts.push(`Jmax=${Number(m.peakImpulseNs ?? 0).toFixed(1)}N·s`);
-      metricParts.push(`devA=${Number(m.maxDeviationA ?? 0).toFixed(2)}st`);
-      metricParts.push(`devB=${Number(m.maxDeviationB ?? 0).toFixed(2)}st`);
-      if (m.constraintStretchMax > 0) metricParts.push(`stretch=${Number(m.constraintStretchMax).toFixed(2)}st`);
-    }
-    if (m.linMomRelDriftPct !== undefined && m.linMomRelDriftPct > 0) metricParts.push(`ΔP=${Number(m.linMomRelDriftPct).toFixed(3)}%`);
-    if (m.angMomRelDriftPct !== undefined && m.angMomRelDriftPct > 0) metricParts.push(`ΔL=${Number(m.angMomRelDriftPct).toFixed(3)}%`);
-    if (m.maxAngMomDriftNms !== undefined && m.maxAngMomDriftNms > 0) metricParts.push(`ΔL=${Number(m.maxAngMomDriftNms).toFixed(3)}`);
-    if (m.maxLinMomDriftNs !== undefined && m.maxLinMomDriftNs > 0) metricParts.push(`ΔP=${Number(m.maxLinMomDriftNs).toFixed(3)}`);
-    tdMetrics.textContent = metricParts.join(" · ");
-    tr.appendChild(tdMetrics);
-
-    const tdChecks = document.createElement("td");
-    tdChecks.className = "lab-checks-cell";
-    const checksText = (r.checks || [])
-      .map((c) => `${c.pass ? "✓" : "✗"} ${c.name}: ${c.value}`)
-      .join(" | ");
-    tdChecks.textContent = checksText;
-    if (r.energyNote) {
-      const note = document.createElement("div");
-      note.className = "lab-energy-note";
-      note.textContent = r.energyNote;
-      tdChecks.appendChild(note);
-    }
-    tr.appendChild(tdChecks);
-
-    dom.labAuditTbody.appendChild(tr);
-  }
-}
-
-function appendRecordedVideoCard(rec) {
-  if (!dom.labGallerySection || !dom.labVideoGallery) return;
-  dom.labGallerySection.classList.remove("hidden");
-
-  const card = document.createElement("article");
-  card.className = "lab-video-card";
-
-  const head = document.createElement("div");
-  head.className = "lab-video-card-head";
-
-  const title = document.createElement("div");
-  title.className = "lab-video-card-title";
-  title.textContent = `#${String(rec.scenarioId).padStart(2, "0")} ${rec.title}`;
-  head.appendChild(title);
-
-  const badge = document.createElement("span");
-  badge.className = `lab-status-badge ${rec.audit?.passed ? "pass" : "fail"}`;
-  badge.textContent = `${rec.audit?.passed ? "PASS" : "FAIL"} · ${rec.videoSizeKb} KB`;
-  head.appendChild(badge);
-  card.appendChild(head);
-
-  const meta = document.createElement("div");
-  meta.className = "preview-meta";
-  meta.textContent = `${rec.category} · ${rec.mimeType}`;
-  card.appendChild(meta);
-
-  const video = document.createElement("video");
-  video.controls = true;
-  video.loop = true;
-  video.playsInline = true;
-  video.muted = true;
-  video.src = rec.videoUrl;
-  card.appendChild(video);
-
-  if (Array.isArray(rec.snapshots) && rec.snapshots.length > 0) {
-    const row = document.createElement("div");
-    row.className = "lab-snap-row";
-    for (const snap of rec.snapshots) {
-      const item = document.createElement("div");
-      item.className = "lab-snap-item";
-      const img = document.createElement("img");
-      img.src = snap.dataUrl;
-      img.alt = `${rec.title} at ${snap.time}s`;
-      const cap = document.createElement("span");
-      cap.textContent = `${snap.time.toFixed(2)}s`;
-      item.appendChild(img);
-      item.appendChild(cap);
-      row.appendChild(item);
-    }
-    card.appendChild(row);
-  }
-
-  const dlRow = document.createElement("div");
-  const dlLink = document.createElement("a");
-  dlLink.href = rec.videoUrl;
-  dlLink.download = `animai_scenario_${String(rec.scenarioId).padStart(2, "0")}.webm`;
-  dlLink.className = "btn btn-secondary btn-sm";
-  dlLink.textContent = "Download .webm";
-  dlRow.appendChild(dlLink);
-  card.appendChild(dlRow);
-
-  dom.labVideoGallery.prepend(card);
-}
-
-async function runLabVideoBatch(scenarios, isTwoChar = false) {
-  if (labBusy) return;
-  const lab = ensurePhysicsLab();
-  if (!lab) return;
-  labBusy = true;
-  try {
-    for (let i = 0; i < scenarios.length; i++) {
-      const sc = scenarios[i];
-      if (dom.labScenarioSelect) dom.labScenarioSelect.value = String(sc.id);
-      updateLabScenarioHeader(sc);
-      setLabStatus(`Recording ${i + 1}/${scenarios.length}: #${String(sc.id).padStart(2, "0")} ${sc.title} (0%)…`);
-      const rec = await lab.recordScenarioVideo(sc, (frac) => {
-        setLabStatus(`Recording ${i + 1}/${scenarios.length}: #${String(sc.id).padStart(2, "0")} ${sc.title} (${Math.round(frac * 100)}%)…`);
-      }, isTwoChar);
-      appendRecordedVideoCard(rec);
-    }
-    setLabStatus(`Finished recording ${scenarios.length} real WebM simulation video${scenarios.length === 1 ? "" : "s"}.`);
-    lab.playing = true;
-    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-  } catch (err) {
-    setLabStatus(`Recording failed: ${err?.message || err}`);
-  } finally {
-    labBusy = false;
-  }
-}
-
 function syncPreviewUI() {
   const anim = getActiveAnimation();
   if (!anim) return;
 
   const moodLabel = MOOD_PROFILES[state.mood]?.label || "General";
   const fpsUsed = state.physicsReport?.fps || state.currentFps;
+  const hasTarget = Boolean(state.targetSolvedAnimation);
+  const markerCount = state.markers?.length || 0;
   dom.animTitleInput.value = anim.name;
-  dom.metaMood.textContent = moodLabel;
+  dom.metaMood.textContent = hasTarget ? `${moodLabel} · 2 Characters` : moodLabel;
   dom.metaDuration.textContent = `${anim.duration.toFixed(2)}s`;
-  dom.metaFrames.textContent = `${anim.keyframes.length} frames · ${fpsUsed} FPS`;
+  dom.metaFrames.textContent = markerCount
+    ? `${anim.keyframes.length} frames · ${fpsUsed} FPS · ${markerCount} markers`
+    : `${anim.keyframes.length} frames · ${fpsUsed} FPS`;
   const scoreSuffix = typeof state.lastPoseScore === "number" ? ` · Pose ${state.lastPoseScore}/100` : "";
   dom.metaSource.textContent = `${anim.source || "AutoPhysics V4.5"}${scoreSuffix}`;
 
@@ -1854,20 +1621,30 @@ function syncPreviewUI() {
   dom.scrubber.max = String(anim.duration);
   dom.viewModeLabel.textContent = state.viewMode === "raw" ? "Base poses" : "Physics-solved";
   dom.btnModeToggle.classList.toggle("hidden", !state.rawAnimation);
+  dom.btnExportTargetFbx?.classList.toggle("hidden", !hasTarget);
 
-  // Scrubber keyframe diamonds (sparse raw poses if available, else sampled markers)
+  // Scrubber keyframe diamonds + named event markers (teleport, summon, impact, launch)
   const markerKfs = state.rawAnimation?.keyframes || anim.keyframes;
   const maxMarkers = 14;
   const picked =
     markerKfs.length <= maxMarkers
       ? markerKfs
       : markerKfs.filter((_, i) => i % Math.ceil(markerKfs.length / maxMarkers) === 0);
-  dom.scrubberMarkers.innerHTML = picked
+  const kfDotsHtml = picked
     .map((kf) => {
       const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.01, anim.duration)) * 100));
       return `<span class="kf-dot" style="left:${pct.toFixed(2)}%"></span>`;
     })
     .join("");
+  const evDotsHtml = (state.markers || [])
+    .map((m) => {
+      const pct = Math.max(0, Math.min(100, (m.time / Math.max(0.01, anim.duration)) * 100));
+      const cls = `ev-dot ev-${escapeHtml(m.effect || "summon")}`;
+      const label = `${m.name} (${m.time.toFixed(2)}s)`;
+      return `<span class="${cls}" style="left:${pct.toFixed(2)}%" title="${escapeHtml(label)}"></span>`;
+    })
+    .join("");
+  dom.scrubberMarkers.innerHTML = kfDotsHtml + evDotsHtml;
 
   // Real physics report metrics (AnimAi-AutoPhysics-V4.5-AeroPro)
   const rep = state.physicsReport;
@@ -1892,10 +1669,14 @@ function syncPreviewUI() {
   if (dom.statImpact) {
     const grfBw = rep?.momentum?.peakGrfBw;
     const grfN = rep?.momentum?.peakGrfNewtons;
+    const inter = rep?.interaction;
     dom.statImpact.textContent = typeof grfBw === "number" ? `${grfBw.toFixed(2)}× BW` : "—";
-    dom.statImpact.title = typeof grfN === "number"
+    const baseTip = typeof grfN === "number"
       ? `Peak Ground Reaction Force: ${Math.round(grfN)} N (${grfBw.toFixed(2)}× bodyweight)`
       : "Peak Ground Reaction Force measured in multiples of character bodyweight";
+    dom.statImpact.title = inter?.coupled && inter.peakImpulseNs > 0
+      ? `${baseTip} · Coupled collision impulse: ${inter.peakImpulseNs.toFixed(1)} N·s (${inter.contactFrames} frames, max overlap ${inter.maxPenetrationAfterStuds.toFixed(3)} st)`
+      : baseTip;
   }
 
   if (dom.statDrag) {
@@ -2333,6 +2114,11 @@ function saveCurrentSession() {
     rawAnimation: state.rawAnimation,
     physicsReport: state.physicsReport,
     blockingPoses: state.blockingPoses,
+    targetSolvedAnimation: state.targetSolvedAnimation || null,
+    targetRawAnimation: state.targetRawAnimation || null,
+    targetPhysicsReport: state.targetPhysicsReport || null,
+    targetBlockingPoses: state.targetBlockingPoses || null,
+    markers: state.markers || [],
   };
 
   const existingIdx = state.savedSessions.findIndex((s) => s.id === id);
@@ -2358,12 +2144,33 @@ function exportCurrentFbx() {
   showToast(`Downloaded ${safeFile}.fbx (${fps} FPS)`);
 }
 
+function exportTargetFbx() {
+  const anim = state.targetSolvedAnimation;
+  if (!anim) return;
+  const fps = state.targetPhysicsReport?.fps || state.currentFps || 60;
+  const fbxText = generateFbxAscii(anim, { name: anim.name, fps });
+  const safeFile =
+    (state.solvedAnimation?.name || "AnimAi_Animation")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "") + "_Target";
+  downloadBlob(`${safeFile}.fbx`, fbxText, "application/octet-stream");
+  showToast(`Downloaded ${safeFile}.fbx (${fps} FPS)`);
+}
+
 function exportCurrentJson() {
   const anim = state.solvedAnimation;
   if (!anim) return;
   const safeFile =
     anim.name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "AnimAi_Animation";
-  downloadBlob(`${safeFile}.json`, JSON.stringify(anim, null, 2), "application/json");
+  const payload =
+    state.targetSolvedAnimation || state.markers?.length
+      ? {
+          ...anim,
+          markers: state.markers || [],
+          ...(state.targetSolvedAnimation ? { target: state.targetSolvedAnimation } : {}),
+        }
+      : anim;
+  downloadBlob(`${safeFile}.json`, JSON.stringify(payload, null, 2), "application/json");
   showToast(`Downloaded ${safeFile}.json`);
 }
 
@@ -2408,11 +2215,6 @@ function bindEvents() {
     showToast(`Model set to ${model}`);
   });
 
-  dom.btnOpenLabWelcome?.addEventListener("click", () => {
-    setScreen("studio");
-    openLabView();
-  });
-
   // Sidebar mode switch & actions
   dom.btnModeCompose?.addEventListener("click", () => {
     stopSpeech();
@@ -2421,141 +2223,6 @@ function bindEvents() {
   dom.btnModeStudio?.addEventListener("click", () => {
     stopSpeech();
     openStudioView();
-  });
-  dom.btnModeLab?.addEventListener("click", () => {
-    stopSpeech();
-    openLabView();
-  });
-
-  // Physics Lab sub-tabs & controls
-  dom.labTabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      switchLabTab(btn.dataset.labTab || "two_char");
-    });
-  });
-  dom.btnCoordSolve?.addEventListener("click", solveAndLoadCoordinator);
-  dom.btnCoordRecord?.addEventListener("click", async () => {
-    if (labBusy) return;
-    if (!lastBakedCoord) solveAndLoadCoordinator();
-    const lab = ensurePhysicsLab();
-    if (!lab || !lastBakedCoord) return;
-    labBusy = true;
-    try {
-      setLabStatus("Recording Coordinator before/after comparison (.webm)…");
-      const rec = await lab.recordBakedVideo(lastBakedCoord, (frac) => {
-        setLabStatus(`Recording Coordinator comparison (${Math.round(frac * 100)}%)…`);
-      });
-      appendRecordedVideoCard(rec);
-      setLabStatus("Finished recording Coordinator comparison video.");
-      lab.playing = true;
-      if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-    } catch (err) {
-      setLabStatus(`Recording failed: ${err?.message || err}`);
-    } finally {
-      labBusy = false;
-    }
-  });
-  dom.btnCoordExport?.addEventListener("click", () => {
-    if (!lastBakedCoord) solveAndLoadCoordinator();
-    if (!lastBakedCoord) return;
-    const blob = new Blob([JSON.stringify(lastBakedCoord, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `animai_two_char_${lastBakedCoord.config?.interaction || "interaction"}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-  dom.labScenarioSelect?.addEventListener("change", () => {
-    const sc = getSelectedLabScenario();
-    updateLabScenarioHeader(sc);
-    const lab = ensurePhysicsLab();
-    lab?.loadScenario(sc, labTab === "two_char");
-    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-  });
-  dom.labCamBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      dom.labCamBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      physicsLab?.setCameraMode(btn.dataset.labCam || "three_quarter");
-    });
-  });
-  dom.btnLabPlay?.addEventListener("click", () => {
-    const lab = ensurePhysicsLab();
-    if (!lab) return;
-    lab.playing = !lab.playing;
-    lab.lastFrameMs = performance.now();
-    dom.btnLabPlay.textContent = lab.playing ? "Pause" : "Play";
-  });
-  dom.btnLabRestart?.addEventListener("click", () => {
-    const lab = ensurePhysicsLab();
-    if (!lab) return;
-    if (labTab === "coordinator" && lastBakedCoord) {
-      lab.loadBakedInteraction(lastBakedCoord);
-    } else {
-      lab.loadScenario(getSelectedLabScenario(), labTab === "two_char");
-    }
-    if (dom.btnLabPlay) dom.btnLabPlay.textContent = "Pause";
-  });
-  dom.labSpeedSelect?.addEventListener("change", () => {
-    if (physicsLab) physicsLab.speed = Number(dom.labSpeedSelect.value) || 1.0;
-  });
-  [
-    [dom.labOvCom, "com"],
-    [dom.labOvVel, "velocity"],
-    [dom.labOvOmega, "omega"],
-    [dom.labOvContacts, "contacts"],
-    [dom.labOvImpulses, "impulses"],
-    [dom.labOvCapsules, "capsules"],
-    [dom.labOvGhost, "ghost"],
-  ].forEach(([el, key]) => {
-    el?.addEventListener("change", () => {
-      if (physicsLab) physicsLab.overlays[key] = Boolean(el.checked);
-    });
-  });
-  dom.btnLabRunTests?.addEventListener("click", () => {
-    const isTwo = labTab !== "original";
-    setLabStatus(isTwo
-      ? "Running all 20 two-character scenarios + 30/60/120 Hz check…"
-      : "Running all 30 deterministic scenarios + 30/60/120 Hz check…");
-    setTimeout(() => {
-      try {
-        const report = isTwo ? runAllTwoCharScenarios() : runAllScenarios();
-        renderLabAuditReport(report, isTwo);
-        setLabStatus(`Audit complete: ${report.passed}/${report.total} passed.`);
-      } catch (err) {
-        setLabStatus(`Audit error: ${err?.message || err}`);
-      }
-    }, 20);
-  });
-  dom.btnLabRecordOne?.addEventListener("click", () => {
-    if (labTab === "coordinator") {
-      dom.btnCoordRecord?.click();
-      return;
-    }
-    runLabVideoBatch([getSelectedLabScenario()], labTab === "two_char");
-  });
-  dom.btnLabRecordBatch?.addEventListener("click", () => {
-    if (labTab === "original") {
-      const featuredIds = [6, 10, 11, 17, 19, 25];
-      const batch = featuredIds.map((id) => TEST_SCENARIOS.find((s) => s.id === id)).filter(Boolean);
-      runLabVideoBatch(batch, false);
-    } else {
-      const featuredIds = [3, 4, 5, 7, 14, 16];
-      const batch = featuredIds.map((id) => TWO_CHAR_SCENARIOS.find((s) => s.id === id)).filter(Boolean);
-      runLabVideoBatch(batch, true);
-    }
-  });
-  dom.btnLabExportReport?.addEventListener("click", () => {
-    const isTwo = lastLabAuditReport ? lastLabAuditIsTwoChar : labTab !== "original";
-    const report = lastLabAuditReport || (isTwo ? runAllTwoCharScenarios() : runAllScenarios());
-    if (!lastLabAuditReport) renderLabAuditReport(report, isTwo);
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = isTwo ? "animai_two_char_audit_report.json" : "animai_physics_audit_report.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   dom.btnNewSession.addEventListener("click", () => {
@@ -2598,6 +2265,12 @@ function bindEvents() {
     state.rawAnimation = session.rawAnimation || null;
     state.physicsReport = session.physicsReport || null;
     state.blockingPoses = session.blockingPoses || null;
+    state.targetSolvedAnimation = session.targetSolvedAnimation || null;
+    state.targetRawAnimation = session.targetRawAnimation || null;
+    state.targetPhysicsReport = session.targetPhysicsReport || null;
+    state.targetBlockingPoses = session.targetBlockingPoses || null;
+    state.markers = Array.isArray(session.markers) ? session.markers : [];
+    clearSummonedProps();
     state.viewMode = "physics";
     state.savedForCurrent = true;
     state.currentTime = 0;
@@ -2689,7 +2362,7 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       state.cameraPreset = btn.dataset.cam;
       dom.camBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      if (camera && controls) applyCameraPreset(camera, controls, state.cameraPreset);
+      if (camera && controls) applyCameraPreset(camera, controls, state.cameraPreset, getCameraOptsForCurrentScene());
     });
   });
 
@@ -2767,12 +2440,15 @@ function bindEvents() {
       loop: state.loop,
       mood: state.mood,
       blockingPoses: state.blockingPoses,
+      targetBlockingPoses: state.targetBlockingPoses,
+      markers: state.markers,
       source: state.solvedAnimation.source || "AutoPhysics V4.5 AeroPro",
       customPhysics: overrides,
       fps: state.currentFps,
     });
     renderMoodPhysicsInfo(state.mood);
     syncPreviewUI();
+    if (camera && controls) applyCameraPreset(camera, controls, state.cameraPreset, getCameraOptsForCurrentScene());
     showToast(`Re-solved AeroPro physics (${state.currentFps} FPS)`);
   });
 
@@ -2880,6 +2556,7 @@ function bindEvents() {
   });
 
   dom.btnExportFbx.addEventListener("click", exportCurrentFbx);
+  dom.btnExportTargetFbx?.addEventListener("click", exportTargetFbx);
   dom.btnExportJson.addEventListener("click", exportCurrentJson);
 
   // Keyboard shortcuts in preview (Space play/pause, Left/Right frame step, 1-5 camera presets)
@@ -2903,7 +2580,7 @@ function bindEvents() {
         if (chosen && camera && controls) {
           state.cameraPreset = chosen;
           dom.camBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === chosen));
-          applyCameraPreset(camera, controls, chosen);
+          applyCameraPreset(camera, controls, chosen, getCameraOptsForCurrentScene());
         }
       }
     }
@@ -2916,12 +2593,6 @@ function bindEvents() {
 
 function animate(now) {
   requestAnimationFrame(animate);
-
-  if (state.screen === "studio" && state.studioView === "lab") {
-    physicsLab?.tick(now);
-    state.lastFrameMs = now;
-    return;
-  }
 
   if (state.screen !== "studio" || (state.studioView !== "preview" && state.studioView !== "studio") || !renderer) {
     state.lastFrameMs = now;
@@ -2950,6 +2621,24 @@ function animate(now) {
       const sampled = samplePoseFast(anim, state.currentTime);
       rig.applySampledPose(sampled);
 
+      const targetAnim = getActiveTargetAnimation();
+      if (targetRig && targetAnim) {
+        targetRig.root.visible = true;
+        const targetSampled = samplePoseFast(targetAnim, state.currentTime);
+        targetRig.applySampledPose(targetSampled);
+        if (state.showGuides && state.targetPhysicsReport && state.viewMode === "physics") {
+          targetPhysicsOverlay?.update(state.targetPhysicsReport, targetSampled.wrappedTime, targetRig);
+        } else {
+          targetPhysicsOverlay?.setVisible(false);
+        }
+      } else if (targetRig) {
+        targetRig.root.visible = false;
+        targetPhysicsOverlay?.setVisible(false);
+      }
+
+      updateSummonedProps(sampled.wrappedTime);
+      eventBurstFX?.update(state.markers, sampled.wrappedTime, rig, targetRig);
+
       if (state.showGuides && state.physicsReport && state.viewMode === "physics") {
         physicsOverlay.update(state.physicsReport, sampled.wrappedTime, rig);
       } else {
@@ -2957,7 +2646,10 @@ function animate(now) {
       }
     }
   } else if (state.studioView === "studio") {
+    if (targetRig) targetRig.root.visible = false;
     physicsOverlay?.setVisible(false);
+    targetPhysicsOverlay?.setVisible(false);
+    eventBurstFX?.hideAll();
   }
 
   controls.update();

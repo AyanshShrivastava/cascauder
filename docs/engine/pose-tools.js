@@ -508,9 +508,10 @@ export function repairBlockingPoses(blockingPoses, physicsOpts = {}) {
                 fixes++;
             }
         } else {
+            const maxAirH = Number.isFinite(physicsOpts.maxAirHeight) ? physicsOpts.maxAirHeight : 4.2;
             const lt = nextPoses.find((p) => p.joint === "LowerTorso");
-            if (lt && Array.isArray(lt.position) && lt.position[1] > 4.2) {
-                lt.position = [lt.position[0], 4.2, lt.position[2]];
+            if (lt && Array.isArray(lt.position) && lt.position[1] > maxAirH) {
+                lt.position = [lt.position[0], maxAirH, lt.position[2]];
                 fixes++;
             }
         }

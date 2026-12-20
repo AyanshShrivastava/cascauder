@@ -144,17 +144,25 @@ export function enforceJointLimits(pose, jointAngVel = null) {
       rx = Math.atan2(m[7], m[4]) * (180 / Math.PI);
       rz = 0;
     }
-    const cx = clamp(rx, lim.x[0], lim.x[1]);
-    const cy = clamp(ry, lim.y[0], lim.y[1]);
-    const cz = clamp(rz, lim.z[0], lim.z[1]);
+    const clampCircleDeg = (ang, lo, hi) => {
+      if (ang >= lo && ang <= hi) return ang;
+      const dLo = Math.abs(((ang - lo + 540) % 360) - 180);
+      const dHi = Math.abs(((ang - hi + 540) % 360) - 180);
+      return dLo <= dHi ? lo : hi;
+    };
+    const cx = clampCircleDeg(rx, lim.x[0], lim.x[1]);
+    const cy = clampCircleDeg(ry, lim.y[0], lim.y[1]);
+    const cz = clampCircleDeg(rz, lim.z[0], lim.z[1]);
     const vx = Math.abs(cx - rx);
     const vy = Math.abs(cy - ry);
     const vz = Math.abs(cz - rz);
     const v = Math.max(vx, vy, vz);
     if (v > 0.05) {
-      maxViolationDeg = Math.max(maxViolationDeg, v);
-      j.quaternion = eulerDegToQuat([cx, cy, cz], "XYZ");
-      // Damp angular velocity along clamped axes (physical inelastic anatomical stop)
+      const qClamped = eulerDegToQuat([cx, cy, cz], "XYZ");
+      const dotQ = Math.abs(qClamped[0] * j.quaternion[0] + qClamped[1] * j.quaternion[1] + qClamped[2] * j.quaternion[2] + qClamped[3] * j.quaternion[3]);
+      const clampedErrDeg = 2 * Math.acos(clamp(dotQ, -1, 1)) * (180 / Math.PI);
+      maxViolationDeg = Math.max(maxViolationDeg, Math.min(v, clampedErrDeg));
+      j.quaternion = qClamped;
       if (jointAngVel && jointAngVel[name]) {
         const w = jointAngVel[name];
         if (vx > 0.05) w[0] *= 0.15;

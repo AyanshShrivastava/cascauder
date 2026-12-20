@@ -59,8 +59,8 @@ export function createStudioEnvironment(scene, isDark = false) {
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
   keyLight.shadow.camera.near = 1;
-  keyLight.shadow.camera.far = 35;
-  const d = 6;
+  keyLight.shadow.camera.far = 45;
+  const d = 12;
   keyLight.shadow.camera.left = -d;
   keyLight.shadow.camera.right = d;
   keyLight.shadow.camera.top = d;
@@ -78,17 +78,17 @@ export function createStudioEnvironment(scene, isDark = false) {
     roughness: 0.94,
     metalness: 0.03,
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const gridDark = new THREE.GridHelper(16, 16, 0x475569, 0x263248);
+  const gridDark = new THREE.GridHelper(24, 24, 0x475569, 0x263248);
   gridDark.position.y = 0.004;
   gridDark.visible = isDark;
   scene.add(gridDark);
 
-  const gridLight = new THREE.GridHelper(16, 16, 0xb8c4d4, 0xd8e0ea);
+  const gridLight = new THREE.GridHelper(24, 24, 0xb8c4d4, 0xd8e0ea);
   gridLight.position.y = 0.004;
   gridLight.visible = !isDark;
   scene.add(gridLight);
@@ -920,13 +920,272 @@ export const CAMERA_PRESETS = {
   top: { pos: [0, 10.2, -0.01], target: [0, 2.4, 0], label: "Top (+Y)" },
 };
 
-export function applyCameraPreset(camera, controls, angle) {
+export function applyCameraPreset(camera, controls, angle, opts = null) {
   const preset = CAMERA_PRESETS[angle] || CAMERA_PRESETS.three_quarter;
-  camera.position.set(preset.pos[0], preset.pos[1], preset.pos[2]);
+  const scale = Number.isFinite(opts?.distanceScale) ? Math.max(0.8, opts.distanceScale) : 1;
+  const target = Array.isArray(opts?.target) ? opts.target : preset.target;
+  const offset = [
+    (preset.pos[0] - preset.target[0]) * scale,
+    (preset.pos[1] - preset.target[1]) * scale,
+    (preset.pos[2] - preset.target[2]) * scale,
+  ];
+  camera.position.set(target[0] + offset[0], target[1] + offset[1], target[2] + offset[2]);
   if (controls) {
-    controls.target.set(preset.target[0], preset.target[1], preset.target[2]);
+    controls.target.set(target[0], target[1], target[2]);
     controls.update();
   } else {
-    camera.lookAt(preset.target[0], preset.target[1], preset.target[2]);
+    camera.lookAt(target[0], target[1], target[2]);
   }
 }
+
+/* ==========================================================================
+   Summoned 3D Props (Earth Dagger, Sword, Spear, Hammer, Staff) & Event VFX
+   ========================================================================== */
+
+export function normalizePropKind(raw) {
+  const s = String(raw || "").toLowerCase();
+  if (/earth|stone|rock|crystal/.test(s) && /dagger|knife|blade|shiv/.test(s)) return "earth_dagger";
+  if (/dagger|knife|kunai|shiv/.test(s)) return "earth_dagger";
+  if (/spear|lance|polearm|halberd/.test(s)) return "spear";
+  if (/hammer|mace|maul|axe/.test(s)) return "hammer";
+  if (/staff|wand|rod/.test(s)) return "staff";
+  if (/sword|blade|katana|saber/.test(s)) return "sword";
+  return "earth_dagger";
+}
+
+export function createSummonedProp(propType = "earth_dagger") {
+  const kind = normalizePropKind(propType);
+  const group = new THREE.Group();
+  group.name = `SummonedProp_${kind}`;
+
+  // Handle orientation: held in palm pointing forward (-Z) from the hand socket
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x57534e,
+    roughness: 0.72,
+    metalness: 0.2,
+    flatShading: true,
+  });
+  const slateMat = new THREE.MeshStandardMaterial({
+    color: 0x78716c,
+    roughness: 0.55,
+    metalness: 0.3,
+    flatShading: true,
+  });
+  const runeMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const earthGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.3,
+    roughness: 0.22,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.26,
+    metalness: 0.78,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x292524,
+    roughness: 0.85,
+    metalness: 0.1,
+  });
+
+  if (kind === "earth_dagger") {
+    // Grip & carved stone pommel
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.72, 6), gripMat);
+    grip.rotation.x = Math.PI / 2;
+    grip.castShadow = true;
+    group.add(grip);
+
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), earthGlowMat);
+    pommel.position.set(0, 0, 0.42);
+    group.add(pommel);
+
+    // Jagged stone crossguard
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.2, 0.22), stoneMat);
+    guard.position.set(0, 0, -0.36);
+    guard.castShadow = true;
+    group.add(guard);
+
+    // Faceted earthen blade (tapered prism)
+    const bladeGeo = new THREE.ConeGeometry(0.28, 1.95, 4);
+    bladeGeo.scale(0.45, 1, 1.15);
+    bladeGeo.rotateX(-Math.PI / 2);
+    const blade = new THREE.Mesh(bladeGeo, slateMat);
+    blade.position.set(0, 0, -1.35);
+    blade.castShadow = true;
+    group.add(blade);
+
+    // Glowing magma/earth rune core running down blade spine
+    const coreGeo = new THREE.BoxGeometry(0.06, 0.11, 1.45);
+    const core = new THREE.Mesh(coreGeo, runeMat);
+    core.position.set(0, 0, -1.1);
+    group.add(core);
+
+    // Flanking floating earth shard slivers
+    for (const s of [-1, 1]) {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), stoneMat);
+      shard.scale.set(0.6, 0.9, 1.8);
+      shard.position.set(s * 0.24, 0.08, -0.78);
+      shard.rotation.z = s * 0.4;
+      group.add(shard);
+    }
+  } else if (kind === "sword") {
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.85, 8), gripMat);
+    grip.rotation.x = Math.PI / 2;
+    group.add(grip);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, 0.18), runeMat);
+    guard.position.set(0, 0, -0.44);
+    group.add(guard);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 3.1), steelMat);
+    blade.position.set(0, 0, -2.02);
+    blade.castShadow = true;
+    group.add(blade);
+    const tipGeo = new THREE.ConeGeometry(0.24, 0.65, 4);
+    tipGeo.scale(0.42, 1, 1);
+    tipGeo.rotateX(-Math.PI / 2);
+    const tip = new THREE.Mesh(tipGeo, steelMat);
+    tip.position.set(0, 0, -3.86);
+    group.add(tip);
+  } else if (kind === "spear") {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 4.4, 8), gripMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0, -1.4);
+    shaft.castShadow = true;
+    group.add(shaft);
+    const headGeo = new THREE.ConeGeometry(0.22, 0.95, 4);
+    headGeo.scale(0.45, 1, 1);
+    headGeo.rotateX(-Math.PI / 2);
+    const head = new THREE.Mesh(headGeo, runeMat);
+    head.position.set(0, 0, -4.0);
+    group.add(head);
+  } else if (kind === "hammer") {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 8), gripMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0, -0.9);
+    group.add(shaft);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.78), stoneMat);
+    head.position.set(0, 0, -2.25);
+    head.castShadow = true;
+    group.add(head);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.22, 0.22), runeMat);
+    band.position.set(0, 0, -2.25);
+    group.add(band);
+  } else {
+    // staff
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 3.8, 8), stoneMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0, -1.1);
+    group.add(shaft);
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), earthGlowMat);
+    orb.position.set(0, 0, -3.15);
+    group.add(orb);
+  }
+
+  return group;
+}
+
+export function createEventBurstFX(scene) {
+  const pool = [];
+  const colors = {
+    teleport: 0x38bdf8,
+    summon: 0xf59e0b,
+    impact: 0xf43f5e,
+    launch: 0x10b981,
+  };
+  for (let i = 0; i < 6; i++) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colors.teleport,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.9, 28), ringMat);
+    ring.visible = false;
+    ring.renderOrder = 10;
+    scene.add(ring);
+
+    const ring2Mat = new THREE.MeshBasicMaterial({
+      color: colors.summon,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.52, 24), ring2Mat);
+    ring2.rotation.x = Math.PI / 2;
+    ring2.visible = false;
+    ring2.renderOrder = 10;
+    scene.add(ring2);
+
+    pool.push({ ring, ringMat, ring2, ring2Mat });
+  }
+
+  const tmpPos = new THREE.Vector3();
+
+  return {
+    hideAll() {
+      for (const item of pool) {
+        item.ring.visible = false;
+        item.ring2.visible = false;
+      }
+    },
+    update(markers, time, primaryRig, targetRig) {
+      if (!Array.isArray(markers) || !markers.length) {
+        this.hideAll();
+        return;
+      }
+      primaryRig?.root?.updateMatrixWorld(true);
+      targetRig?.root?.updateMatrixWorld(true);
+      let used = 0;
+      for (const m of markers) {
+        if (used >= pool.length) break;
+        const eff = String(m.effect || "").toLowerCase();
+        if (!eff || eff === "none") continue;
+        const dt = time - m.time;
+        const dur = eff === "impact" ? 0.42 : 0.52;
+        if (dt < 0 || dt > dur) continue;
+
+        const p = dt / dur;
+        const ease = 1 - Math.pow(1 - p, 3);
+        const ownerRig = m.character === "target" && targetRig?.root?.visible ? targetRig : primaryRig;
+        const anchorJoint =
+          eff === "summon"
+            ? ownerRig?.joints?.[m.hand || "RightHand"]
+            : ownerRig?.joints?.LowerTorso;
+        if (!anchorJoint) continue;
+        anchorJoint.getWorldPosition(tmpPos);
+
+        const slot = pool[used++];
+        const hex = colors[eff] || colors.impact;
+        const maxScale = eff === "teleport" ? 3.2 : eff === "summon" ? 1.8 : 3.6;
+        const scale = 0.45 + ease * maxScale;
+        const alpha = (1 - p) * 0.9;
+
+        slot.ringMat.color.setHex(hex);
+        slot.ringMat.opacity = alpha;
+        slot.ring.position.copy(tmpPos);
+        slot.ring.rotation.x = eff === "launch" || eff === "teleport" ? -Math.PI / 2 : 0;
+        slot.ring.scale.setScalar(scale);
+        slot.ring.visible = true;
+
+        slot.ring2Mat.color.setHex(eff === "summon" ? 0x34d399 : hex);
+        slot.ring2Mat.opacity = alpha * 0.7;
+        slot.ring2.position.copy(tmpPos);
+        slot.ring2.scale.setScalar(scale * 0.78);
+        slot.ring2.visible = true;
+      }
+      for (let i = used; i < pool.length; i++) {
+        pool[i].ring.visible = false;
+        pool[i].ring2.visible = false;
+      }
+    },
+  };
+}
+

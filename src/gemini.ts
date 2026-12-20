@@ -104,6 +104,8 @@ const DraftPosesSchema = z.object({
   duration: z.number().finite().min(0.4).max(20).default(1.8),
   model: z.string().trim().max(128).optional(),
   existingPoses: z.unknown().nullable().optional(),
+  existingTargetPoses: z.unknown().nullable().optional(),
+  existingMarkers: z.unknown().nullable().optional(),
   physicsOptions: z.record(z.unknown()).optional(),
   stream: z.boolean().optional(),
 });
@@ -115,15 +117,24 @@ function buildSystemPrompt(): string {
     "- Call `get_pose_archetype_guide` when authoring jumps, backflips, flying kicks, parkour vaults, sword combos, or sprints for clean anatomical angles.",
     "- Call `compute_aerial_arc` to verify realistic drag-shifted jump apex and hang time.",
     "- Call `validate_r15_poses` on your candidate blocking poses before responding to catch hyperextended knees/elbows or floor clipping.",
-    "Author 4 to 7 clean, expressive sparse blocking poses in pure JSON.",
+    "Author 5 to 9 clean, expressive sparse blocking poses in pure JSON.",
     "Valid joints: LowerTorso, UpperTorso, Head, LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand, LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot.",
-    "Roblox coordinate conventions (character faces -Z):",
-    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward (NEVER positive knee rx); positive elbow rx bends arm forward (NEVER negative elbow rx); positive LowerTorso position[1] lifts hips off floor (jump).",
-    "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips.",
-    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, leaps, flips, vaults, flying kicks, and mid-air slashes.",
-    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose with LowerTorso position[1] between 1.4 and 3.5 studs and both feet false) followed by a grounded landing crouch pose. For longer multi-second combos (3s+), keep grounded strikes/stances between short realistic jumps (0.5–1.2s airborne) rather than leaving the character airborne for the whole duration.",
+    "Roblox coordinate conventions (character faces -Z at ry = 0):",
+    "- rotationDeg: [rx, ry, rz] in degrees. Positive arm rx lifts arm forward/up; negative knee rx bends leg backward (NEVER positive knee rx); positive elbow rx bends arm forward (NEVER negative elbow rx); positive LowerTorso position[1] lifts hips off floor (jump/launch).",
+    "- LowerTorso position: [x, y, z] offset in studs relative to neutral standing hips (range x: -10..10, y: -1.5..9, z: -10..10). Facing +Z uses LowerTorso ry: 180.",
+    "- Set contacts: { LeftFoot: bool, RightFoot: bool } and airborne: true during jumps, launches, leaps, flips, descents, and mid-air strikes.",
+    "- MID-AIR MOVES: Whenever the prompt describes jumping, leaping, flipping, spinning, vaulting, flying, dodging, or aerial strikes, include at least 2 airborne poses (takeoff launch + distinct mid-air apex pose) followed by a grounded landing crouch pose. For single-character longer combos (3s+), keep grounded strikes between short realistic jumps (0.5–1.2s airborne).",
+    "- TWO-CHARACTER SEQUENCES: Whenever the prompt mentions a second character, target, opponent, enemy, duo, boss, parry, launch, or 'both characters', you MUST include BOTH `blockingPoses` (Character 1 / Attacker) AND `targetBlockingPoses` (Character 2 / Target) synchronized on the EXACT same timeline (0..duration) in shared world space:",
+    "  * Position Character 1 around z = +1.8 facing -Z (ry = 0) and Character 2 around z = -2.2 facing +Z (ry = 180) so they clearly face each other at the start.",
+    "  * For a LAUNCH: Attacker strikes upward; Target lifts to LowerTorso position[1] = 4.5..7.2 with airborne: true and arms/legs recoiling.",
+    "  * For a TELEPORT BEHIND the target: On the teleport keyframe of Character 1, set `teleport: true` and place Character 1 directly behind Target's exact world position (e.g., if Target is at z = -2.2 facing +Z, behind Target is z = -4.6 with Character 1 facing +Z / ry = 180, at matching y height!).",
+    "  * For BOTH DESCENDING: Lower both characters together over synchronized timestamps (same time values, matching spacing so they stay close in frame).",
+    "  * For a FINISHING STRIKE: Attacker swings cleanly into Target's position at impact time; Target snaps backward/downward into knockback/landing.",
+    "- ANIMATION MARKERS & SUMMONED PROPS: Whenever the prompt mentions summoning a weapon/prop (dagger, earth dagger, sword, blade, spear, hammer, staff), teleporting, launching, or a finishing strike/impact, ALWAYS include a `markers` array with exact timestamps (0..duration):",
+    '  * Marker schema: {"time": number, "name": string, "character": "primary"|"target", "prop": "earth_dagger"|"dagger"|"sword"|"blade"|"spear"|"hammer"|"staff", "hand": "RightHand"|"LeftHand", "effect": "summon"|"teleport"|"impact"|"launch"|"none"}',
+    '  * Only set `prop` and `hand` on summon markers (or when equipping a weapon). Example: {"time": 2.4, "name": "Summon_Earth_Dagger", "character": "primary", "prop": "earth_dagger", "hand": "RightHand", "effect": "summon"}.',
     "Respond ONLY with raw valid JSON matching this schema:",
-    '{"name": string, "loop": boolean, "blockingPoses": [{"time": number, "name": string, "airborne": boolean, "contacts": {"LeftFoot": boolean, "RightFoot": boolean}, "poses": [{"joint": string, "position": [number,number,number], "rotationDeg": [number,number,number]}]}]}',
+    '{"name": string, "loop": boolean, "blockingPoses": [{"time": number, "name": string, "airborne": boolean, "teleport": boolean, "contacts": {"LeftFoot": boolean, "RightFoot": boolean}, "poses": [{"joint": string, "position": [number,number,number], "rotationDeg": [number,number,number]}]}], "targetBlockingPoses": [/* optional, same pose format — REQUIRED for two-character prompts */], "markers": [{"time": number, "name": string, "character": "primary"|"target", "prop": string, "hand": "RightHand"|"LeftHand", "effect": "summon"|"teleport"|"impact"|"launch"|"none"}]}',
   ].join("\n");
 }
 
@@ -242,6 +253,8 @@ export function createGeminiRouter(): Router {
       moodHint,
       duration,
       existingPoses,
+      existingTargetPoses,
+      existingMarkers,
       physicsOptions,
     } = parsedBody.data;
     const requestedModel = (parsedBody.data.model || DEFAULT_MODEL).trim();
@@ -286,7 +299,13 @@ export function createGeminiRouter(): Router {
         `Mood & feel: ${moodLabel}${moodHint ? ` (${moodHint})` : ""}`,
         `Target duration: ${duration} seconds`,
         existingPoses
-          ? `Refine these existing blocking poses according to the feedback:\n${JSON.stringify(existingPoses)}`
+          ? `Refine these existing primary character blocking poses according to the feedback:\n${JSON.stringify(existingPoses)}`
+          : "",
+        existingTargetPoses
+          ? `Also keep and refine this second character (target) blocking pose track:\n${JSON.stringify(existingTargetPoses)}`
+          : "",
+        existingMarkers
+          ? `Also keep and refine these existing animation markers:\n${JSON.stringify(existingMarkers)}`
           : "",
       ]
         .filter(Boolean)

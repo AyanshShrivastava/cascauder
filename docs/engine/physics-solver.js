@@ -35,6 +35,10 @@ import {
     evaluateArticulatedBody,
     predictLandingTrajectory,
 } from "./aerial-rigid-body.js";
+import {
+    closestPointsSegmentSegment,
+    R15_COLLISION_CAPSULES,
+} from "./collision-world.js";
 import { m3MulVec } from "./math3d.js";
 
 export const STUD_TO_METER = 0.28;
@@ -1122,13 +1126,23 @@ function finalizePhysicsReport(params) {
 
     for (let i = 0; i < rawRecords.length; i++) {
         const f = rawRecords[i];
-        const iPrev = Math.max(0, i - velWin);
-        const iNext = Math.min(rawRecords.length - 1, i + velWin);
+        let iPrev = Math.max(0, i - velWin);
+        let iNext = Math.min(rawRecords.length - 1, i + velWin);
+        // Clamp finite-difference window so it never crosses a teleport discontinuity
+        for (let m = i; m > iPrev; m--) {
+            if (rawRecords[m].teleport) { iPrev = m; break; }
+        }
+        for (let m = i + 1; m <= iNext; m++) {
+            if (rawRecords[m].teleport) { iNext = m - 1; break; }
+        }
         const prev = rawRecords[Math.max(0, i - 1)];
+        const isTeleportJump = Boolean(f.teleport);
         const span = Math.max(frameDt, (iNext - iPrev) * frameDt);
-        const vel = scale3(sub3(rawRecords[iNext].kin.com, rawRecords[iPrev].kin.com), 1 / span);
+        const vel = iNext > iPrev
+            ? scale3(sub3(rawRecords[iNext].kin.com, rawRecords[iPrev].kin.com), 1 / span)
+            : [0, 0, 0];
         const speed = len3(vel);
-        if (speed > peakLinearSpeed) peakLinearSpeed = speed;
+        if (!isTeleportJump && speed > peakLinearSpeed) peakLinearSpeed = speed;
 
         const alt = Math.max(0, f.kin.com[1] - baseComY);
         if (alt > peakAltitudeStuds) peakAltitudeStuds = alt;
@@ -1152,11 +1166,17 @@ function finalizePhysicsReport(params) {
         if (lm.liftMagN > peakLiftNewtons) peakLiftNewtons = lm.liftMagN;
         if (lm.magnusMagN > peakMagnusNewtons) peakMagnusNewtons = lm.magnusMagN;
 
-        const acc = rawRecords.length >= 3
+        const acc = rawRecords.length >= 3 && !isTeleportJump
             ? (() => {
-                const a0 = Math.max(0, i - accWin);
+                let a0 = Math.max(0, i - accWin);
                 const a1 = Math.min(rawRecords.length - 1, i);
-                const a2 = Math.min(rawRecords.length - 1, i + accWin);
+                let a2 = Math.min(rawRecords.length - 1, i + accWin);
+                for (let m = a1; m > a0; m--) {
+                    if (rawRecords[m].teleport) { a0 = m; break; }
+                }
+                for (let m = a1 + 1; m <= a2; m++) {
+                    if (rawRecords[m].teleport) { a2 = m - 1; break; }
+                }
                 const dtPrev = Math.max(frameDt, (a1 - a0) * frameDt);
                 const dtNext = Math.max(frameDt, (a2 - a1) * frameDt);
                 if (a1 === a0 || a2 === a1) return [0, 0, 0];
@@ -1192,7 +1212,7 @@ function finalizePhysicsReport(params) {
         if (f.grounded && inSupportPolygon) stableZmpGroundedFrames++;
 
         let footSlide = 0;
-        if (i > 0) {
+        if (i > 0 && !isTeleportJump) {
             for (const name of R15_PART_NAMES) {
                 const ang = quatAngleDeg(prev.poses[name].quaternion, f.poses[name].quaternion);
                 const degSec = ang / Math.max(1e-4, frameDt);
@@ -1347,6 +1367,7 @@ function analyzeBlockingContacts(rawAnim, massScale) {
         return {
             time: kf.time,
             airborne,
+            teleport: kf.teleport === true,
             leftFootPinned: !airborne && leftFootPinned,
             rightFootPinned: !airborne && rightFootPinned,
             leftHandPinned,
@@ -1458,17 +1479,29 @@ export function solvePhysicsAnimation(params) {
         // feet grounded during the approach/recovery instead of floating for a full second.
         const maxAirApproachSec = Math.min(0.45, span * 0.82);
         const intervalAirborne = options.ballisticArcs && (
-            (kfA.airborne && kfB.airborne) ||
-            (kfA.airborne && !kfB.airborne && (span <= 0.9 ? u < 0.9 : dtFromA < maxAirApproachSec)) ||
-            (!kfA.airborne && kfB.airborne && (span <= 0.9 ? u > 0.1 : dtToB < maxAirApproachSec))
+            kfB.teleport
+                ? Boolean(kfA.airborne && u < 0.999)
+                : (
+                    (kfA.airborne && kfB.airborne) ||
+                    (kfA.airborne && !kfB.airborne && (span <= 0.9 ? u < 0.9 : dtFromA < maxAirApproachSec)) ||
+                    (!kfA.airborne && kfB.airborne && (span <= 0.9 ? u > 0.1 : dtToB < maxAirApproachSec))
+                )
         );
         const kin = computeR15Kinematics(poses, massScale);
+        const teleportTriggered = Boolean(
+            i > 0 &&
+            contactsInfo.some(
+                (c) => c.teleport && c.time > (i - 1) * frameDt + 1e-6 && c.time <= t + frameDt * 0.25
+            )
+        );
+        const touchingAtLanding = !intervalAirborne && kfA.airborne && !kfB.airborne && dtToB <= 0.065;
         targetFrames.push({
             time: Math.round(t * 10000) / 10000,
             poses,
             airborne: intervalAirborne,
-            leftStrictPin: !intervalAirborne && kfA.leftFootPinned && kfB.leftFootPinned,
-            rightStrictPin: !intervalAirborne && kfA.rightFootPinned && kfB.rightFootPinned,
+            teleport: teleportTriggered,
+            leftStrictPin: !intervalAirborne && ((kfA.leftFootPinned && kfB.leftFootPinned) || (touchingAtLanding && kfB.leftFootPinned)),
+            rightStrictPin: !intervalAirborne && ((kfA.rightFootPinned && kfB.rightFootPinned) || (touchingAtLanding && kfB.rightFootPinned)),
             leftHandPinned: kfA.leftHandPinned || kfB.leftHandPinned,
             rightHandPinned: kfA.rightHandPinned || kfB.rightHandPinned,
             leftRawSole: kin.leftFootSoleCenter,
@@ -1488,12 +1521,19 @@ export function solvePhysicsAnimation(params) {
             continue;
         }
         const flightStart = fIdx;
-        while (fIdx + 1 < targetFrames.length && targetFrames[fIdx + 1].airborne) fIdx++;
+        while (
+            fIdx + 1 < targetFrames.length &&
+            targetFrames[fIdx + 1].airborne &&
+            !targetFrames[fIdx + 1].teleport
+        ) fIdx++;
         const flightEnd = fIdx;
         midAirFrames += flightEnd - flightStart + 1;
 
-        const anchorBefore = Math.max(0, flightStart - 1);
-        const anchorAfter = Math.min(targetFrames.length - 1, flightEnd + 1);
+        const anchorBefore = targetFrames[flightStart].teleport
+            ? flightStart
+            : Math.max(0, flightStart - 1);
+        const rawAfter = Math.min(targetFrames.length - 1, flightEnd + 1);
+        const anchorAfter = targetFrames[rawAfter].teleport ? flightEnd : rawAfter;
         const t0 = targetFrames[anchorBefore].time;
         const t1 = targetFrames[anchorAfter].time;
         const flightSpan = t1 - t0;
@@ -1707,13 +1747,23 @@ export function solvePhysicsAnimation(params) {
                     }
                 }
 
-                // Smooth C1 arc tracking blending to the apex-bounded RK2 aero trajectory
-                const smoothEnv = env * env * (3 - 2 * env);
+                // True parabolic tracking envelope: strong ballistic velocity continuity right from
+                // takeoff through landing without an artificial S-curve dip at flight boundaries.
+                const smoothEnv = env <= 1e-4 ? 0 : Math.min(1, Math.pow(env, 0.28) * 1.06);
                 const desiredCom = aeroArc.pts[rel];
                 const diff = sub3(desiredCom, curKin.com);
-                targetFrames[k].poses.LowerTorso.position[0] += diff[0] * 0.85 * smoothEnv;
-                targetFrames[k].poses.LowerTorso.position[1] += clampNum(diff[1] * 0.92 * smoothEnv, -1.8, 2.6);
-                targetFrames[k].poses.LowerTorso.position[2] += diff[2] * 0.85 * smoothEnv;
+                targetFrames[k].poses.LowerTorso.position[0] += diff[0] * 0.9 * smoothEnv;
+                targetFrames[k].poses.LowerTorso.position[1] += clampNum(diff[1] * 0.96 * smoothEnv, -2.0, 2.8);
+                targetFrames[k].poses.LowerTorso.position[2] += diff[2] * 0.9 * smoothEnv;
+            }
+
+            // Smooth 2-frame grounded launch ramp into ballistic takeoff velocity so vy peaks at liftoff
+            if (flightStart >= 2 && !targetFrames[flightStart].teleport && !targetFrames[flightStart - 1].airborne) {
+                const vTakeoff = targetFrames[flightStart].aeroVel || [0, 0, 0];
+                if (vTakeoff[1] > 1.5) {
+                    const liftPush = clampNum(vTakeoff[1] * frameDt * 0.38, 0, 0.32);
+                    targetFrames[flightStart - 1].poses.LowerTorso.position[1] += liftPush;
+                }
             }
         }
         fIdx++;
@@ -1740,14 +1790,35 @@ export function solvePhysicsAnimation(params) {
         const out = [];
         for (let i = 0; i < targetFrames.length; i++) {
             const curr = targetFrames[i];
-            const next = targetFrames[Math.min(targetFrames.length - 1, i + 1)];
-            const prev = targetFrames[Math.max(0, i - 1)];
+            if (curr.teleport) {
+                dynRootPos = [...curr.poses.LowerTorso.position];
+                dynRootVel = [0, 0, 0];
+                for (const name of R15_PART_NAMES) {
+                    dynQuat[name] = [...curr.poses[name].quaternion];
+                    dynAngVel[name] = [0, 0, 0];
+                }
+                if (record) {
+                    const frameMap = {};
+                    for (const name of R15_PART_NAMES) {
+                        frameMap[name] = {
+                            position: [...curr.poses[name].position],
+                            quaternion: [...curr.poses[name].quaternion],
+                        };
+                    }
+                    out.push(frameMap);
+                }
+                continue;
+            }
+            const nextRaw = targetFrames[Math.min(targetFrames.length - 1, i + 1)];
+            const next = nextRaw.teleport ? curr : nextRaw;
             const pA = targetFrames[Math.max(0, i - dynWin)];
             const pB = targetFrames[Math.min(targetFrames.length - 1, i + dynWin)];
             const estDt = Math.max(frameDt, (Math.min(targetFrames.length - 1, i + dynWin) - Math.max(0, i - dynWin)) * frameDt);
             const estVel = curr.airborne && len3(curr.aeroVel) > 0.1
                 ? curr.aeroVel
-                : scale3(sub3(pB.poses.LowerTorso.position, pA.poses.LowerTorso.position), 1 / estDt);
+                : (pA.teleport || pB.teleport
+                    ? [0, 0, 0]
+                    : scale3(sub3(pB.poses.LowerTorso.position, pA.poses.LowerTorso.position), 1 / estDt));
             const relFlow = sub3(estVel, wind);
             const flowSpeedMs = len3(relFlow) * STUD_TO_METER;
             const flowDragFactor = aeroEnabled && flowSpeedMs > 0.8
@@ -1759,16 +1830,39 @@ export function solvePhysicsAnimation(params) {
                 : 0;
             const flowBackDir = flowSpeedMs > 0.05 ? norm3(scale3(relFlow, -1)) : [0, 1, 0];
 
+            // Estimate local root linear acceleration for Cascadeur parent-child inertial whip
+            const canDiffAcc = i > 0 && i < targetFrames.length - 1 && !curr.teleport && !nextRaw.teleport && !targetFrames[i - 1].teleport;
+            const prevFrame = targetFrames[Math.max(0, i - 1)];
+            const rawRootAcc = canDiffAcc
+                ? scale3(
+                    sub3(
+                        add3(next.poses.LowerTorso.position, prevFrame.poses.LowerTorso.position),
+                        scale3(curr.poses.LowerTorso.position, 2)
+                    ),
+                    1 / Math.max(1e-4, frameDt * frameDt)
+                )
+                : [0, 0, 0];
+            const accMagClamp = Math.min(len3(rawRootAcc), 85);
+            const clampedRootAcc = len3(rawRootAcc) > 1e-4 ? scale3(rawRootAcc, accMagClamp / len3(rawRootAcc)) : [0, 0, 0];
+            const localRootAcc = rotateVecByQuat(clampedRootAcc, conjQuat(curr.poses.LowerTorso.quaternion));
+
+            // Ground touchdown Coulomb friction brakes excess horizontal flight velocity on landing frame
+            if (i > 0 && targetFrames[i - 1].airborne && !curr.airborne && !curr.teleport) {
+                dynRootVel[0] *= 0.35;
+                dynRootVel[2] *= 0.35;
+            }
             for (let s = 0; s < subSteps; s++) {
                 const alpha = (s + 1) / subSteps;
                 const tgtRoot = lerp3(curr.poses.LowerTorso.position, next.poses.LowerTorso.position, alpha);
                 const rootK = curr.airborne
-                    ? Math.max(380, options.secondaryStiffness * 2.15)
-                    : options.secondaryStiffness * 1.45 * invMassSqrt;
-                const rootC = Math.max(
-                    options.secondaryDamping * 1.4,
-                    2 * Math.sqrt(Math.max(1, rootK)) * (curr.airborne ? 0.92 : 0.74)
-                );
+                    ? 1850
+                    : options.secondaryStiffness * 1.48 * invMassSqrt;
+                const rootC = curr.airborne
+                    ? 2 * Math.sqrt(rootK) * 1.0
+                    : Math.max(
+                        options.secondaryDamping * 1.45,
+                        2 * Math.sqrt(Math.max(1, rootK)) * 0.76
+                    );
                 const rootAcc = sub3(scale3(sub3(tgtRoot, dynRootPos), rootK), scale3(dynRootVel, rootC));
                 dynRootVel = add3(dynRootVel, scale3(rootAcc, subDt));
                 const rSpeed = len3(dynRootVel);
@@ -1785,6 +1879,17 @@ export function solvePhysicsAnimation(params) {
                         const lookAhead = angularErrorVector(pA.poses[name].quaternion, pB.poses[name].quaternion);
                         const antScale = -options.anticipationAmount * 0.045 * spec.inertiaFactor * Math.sqrt(massScale);
                         if (len3(lookAhead) > 0.12) tgtQ = applyAngularVelocity(tgtQ, scale3(lookAhead, antScale), 1);
+                    }
+
+                    // Parent-to-child inertial kinematic whip: τ_inert ∝ -(comLocal × a_parent)
+                    if (accMagClamp > 2.5 && (name === "UpperTorso" || name === "Head" || name.includes("Arm") || name.includes("Hand"))) {
+                        const comDir = len3(spec.comLocal) > 0.02 ? spec.comLocal : [0, 0.4, 0];
+                        const whipVec = cross3(comDir, localRootAcc);
+                        const whipGain = (name === "Head" ? 0.0042 : name === "UpperTorso" ? 0.0036 : 0.0052) * spec.inertiaFactor * Math.sqrt(massScale);
+                        const whipAngle = clampNum(len3(whipVec) * whipGain, 0, 0.16);
+                        if (whipAngle > 0.004) {
+                            tgtQ = applyAngularVelocity(tgtQ, scale3(norm3(whipVec), -whipAngle), 1);
+                        }
                     }
 
                     // Aerodynamic limb drag trail (opposes relative airflow, clamped smoothly)
@@ -1949,18 +2054,32 @@ export function solvePhysicsAnimation(params) {
         if (!tf[flagKey] || footLockScale <= 0.01) return 0;
         const prev1 = idx > 0 && targetFrames[idx - 1][flagKey];
         const next1 = idx + 1 < targetFrames.length && targetFrames[idx + 1][flagKey];
-        if (!prev1 && !next1) return 0.85 * footLockScale;
-        if (!prev1 || !next1) return 0.94 * footLockScale;
+        if (!prev1 && !next1) return 0.9 * footLockScale;
+        if (!prev1 || !next1) return 0.96 * footLockScale;
         return 1.0 * footLockScale;
     });
     const leftPinEnv = buildPinEnvelope("leftStrictPin");
     const rightPinEnv = buildPinEnvelope("rightStrictPin");
+    const preStage3Coms = integratedPoses.map((p) => computeR15Kinematics(p, massScale).com);
+    const zmpWin = Math.max(1, Math.round(fps * 0.035));
+    const gZmp = Math.max(1, options.gravity ?? EARTH_GRAVITY_STUDS);
     const rawRecords = [];
 
     for (let i = 0; i < integratedPoses.length; i++) {
         const poses = integratedPoses[i];
         const meta = targetFrames[i];
         const kinPreStage3 = computeR15Kinematics(poses, massScale);
+
+        if (meta.teleport) {
+            leftAnchorXZ = null;
+            leftAnchorRawStartXZ = null;
+            rightAnchorXZ = null;
+            rightAnchorRawStartXZ = null;
+            prevBalShiftX = 0;
+            prevBalShiftZ = 0;
+            prevBalLeanX = 0;
+            prevBalLeanZ = 0;
+        }
 
         if (meta.leftStrictPin) {
             if (!leftAnchorXZ || !leftAnchorRawStartXZ) {
@@ -1984,15 +2103,15 @@ export function solvePhysicsAnimation(params) {
         const computeTargetForPin = (anchorXZ, rawStartXZ, curRawSole, envWeight) => {
             if (!anchorXZ || !rawStartXZ || envWeight <= 0.01) return null;
             const rawDelta = Math.hypot(curRawSole[0] - rawStartXZ[0], curRawSole[2] - rawStartXZ[1]);
-            if (rawDelta <= 1.35) return { target: anchorXZ, weight: envWeight };
-            const excessFrac = clampNum((rawDelta - 1.35) / 0.75, 0, 1);
+            if (rawDelta <= 1.55) return { target: anchorXZ, weight: envWeight };
+            const excessFrac = clampNum((rawDelta - 1.55) / 0.85, 0, 1);
             const smoothExcess = excessFrac * excessFrac * (3 - 2 * excessFrac);
             return {
                 target: [
                     anchorXZ[0] + (curRawSole[0] - rawStartXZ[0]) * smoothExcess,
                     anchorXZ[1] + (curRawSole[2] - rawStartXZ[1]) * smoothExcess,
                 ],
-                weight: envWeight * (1 - 0.5 * smoothExcess),
+                weight: envWeight * (1 - 0.35 * smoothExcess),
             };
         };
 
@@ -2004,38 +2123,67 @@ export function solvePhysicsAnimation(params) {
             : null;
 
         let tgtShiftX = 0, tgtShiftZ = 0, tgtLeanX = 0, tgtLeanZ = 0;
-        if (options.autoBalanceCoM && !meta.airborne) {
+        if (options.autoBalanceCoM && !meta.airborne && !meta.teleport) {
+            // Estimate horizontal CoM acceleration within teleport-safe window for dynamic ZMP control
+            let a0 = Math.max(0, i - zmpWin);
+            let a2 = Math.min(integratedPoses.length - 1, i + zmpWin);
+            for (let m = i; m > a0; m--) {
+                if (targetFrames[m].teleport || targetFrames[m].airborne) { a0 = m; break; }
+            }
+            for (let m = i + 1; m <= a2; m++) {
+                if (targetFrames[m].teleport || targetFrames[m].airborne) { a2 = m - 1; break; }
+            }
+            let comAccX = 0, comAccZ = 0;
+            if (i > a0 && a2 > i) {
+                const dtPrev = Math.max(frameDt, (i - a0) * frameDt);
+                const dtNext = Math.max(frameDt, (a2 - i) * frameDt);
+                const vxP = (preStage3Coms[i][0] - preStage3Coms[a0][0]) / dtPrev;
+                const vxN = (preStage3Coms[a2][0] - preStage3Coms[i][0]) / dtNext;
+                const vzP = (preStage3Coms[i][2] - preStage3Coms[a0][2]) / dtPrev;
+                const vzN = (preStage3Coms[a2][2] - preStage3Coms[i][2]) / dtNext;
+                comAccX = clampNum((vxN - vxP) * (2 / (dtPrev + dtNext)), -gZmp * 1.4, gZmp * 1.4);
+                comAccZ = clampNum((vzN - vzP) * (2 / (dtPrev + dtNext)), -gZmp * 1.4, gZmp * 1.4);
+            }
+
             const hullPts = [];
             const addAnchoredCorners = (soleXZ, curSole, corners) => {
                 const dxS = soleXZ[0] - curSole[0];
                 const dzS = soleXZ[1] - curSole[2];
                 for (const [cx, cz] of corners) hullPts.push([cx + dxS, cz + dzS]);
             };
-            if (leftPin && leftPin.weight > 0.5) addAnchoredCorners(leftPin.target, kinPreStage3.leftFootSoleCenter, kinPreStage3.leftFootCornersXZ);
+            if (leftPin && leftPin.weight > 0.45) addAnchoredCorners(leftPin.target, kinPreStage3.leftFootSoleCenter, kinPreStage3.leftFootCornersXZ);
             else if (meta.leftStrictPin || kinPreStage3.leftFootMinY <= 0.25) hullPts.push(...kinPreStage3.leftFootCornersXZ);
-            if (rightPin && rightPin.weight > 0.5) addAnchoredCorners(rightPin.target, kinPreStage3.rightFootSoleCenter, kinPreStage3.rightFootCornersXZ);
+            if (rightPin && rightPin.weight > 0.45) addAnchoredCorners(rightPin.target, kinPreStage3.rightFootSoleCenter, kinPreStage3.rightFootCornersXZ);
             else if (meta.rightStrictPin || kinPreStage3.rightFootMinY <= 0.25) hullPts.push(...kinPreStage3.rightFootCornersXZ);
 
             if (hullPts.length >= 3) {
                 const poly = convexHullXZ(hullPts);
                 const [cx, cz] = polygonCentroid(poly);
                 const comXZ = [kinPreStage3.com[0], kinPreStage3.com[2]];
-                if (!pointInConvexPolygon(comXZ, poly)) {
-                    const dx = cx - comXZ[0];
-                    const dz = cz - comXZ[1];
+                const dynZmpXZ = [
+                    comXZ[0] - (kinPreStage3.com[1] / gZmp) * comAccX * 0.72,
+                    comXZ[1] - (kinPreStage3.com[1] / gZmp) * comAccZ * 0.72,
+                ];
+                // Check dynamic ZMP first so grounded lunges/stops counter-lean cleanly like Cascadeur fulcrum physics
+                const zmpOut = !pointInConvexPolygon(dynZmpXZ, poly);
+                const comOut = !pointInConvexPolygon(comXZ, poly);
+                if (zmpOut || comOut) {
+                    const refPt = zmpOut ? dynZmpXZ : comXZ;
+                    const dx = cx - refPt[0];
+                    const dz = cz - refPt[1];
                     const dist = Math.hypot(dx, dz);
-                    const shift = Math.min(0.68, dist * clampNum(options.balanceStrength * 1.18, 0, 0.94));
+                    const maxShift = comOut ? 0.76 : 0.46;
+                    const shift = Math.min(maxShift, dist * clampNum(options.balanceStrength * 1.18, 0, 0.96));
                     const dirLen = Math.max(1e-6, dist);
                     tgtShiftX = (dx / dirLen) * shift;
                     tgtShiftZ = (dz / dirLen) * shift;
-                    tgtLeanZ = clampNum(-tgtShiftX * 19, -15, 15);
-                    tgtLeanX = clampNum(tgtShiftZ * 19, -15, 15);
+                    tgtLeanZ = clampNum(-tgtShiftX * 21 - (comAccX / gZmp) * 8, -16, 16);
+                    tgtLeanX = clampNum(tgtShiftZ * 21 + (comAccZ / gZmp) * 8, -16, 16);
                 }
             }
         }
-        const balAlpha = 1 - Math.exp(-frameDt / 0.09);
+        const balAlpha = 1 - Math.exp(-frameDt / 0.085);
         if (i === 0) {
-            // Initialize balance shift to steady state on frame 0 so t=0 never teleports!
             prevBalShiftX = tgtShiftX;
             prevBalShiftZ = tgtShiftZ;
             prevBalLeanX = tgtLeanX;
@@ -2050,7 +2198,6 @@ export function solvePhysicsAnimation(params) {
         if (Math.hypot(prevBalShiftX, prevBalShiftZ) > 0.005 || Math.hypot(prevBalLeanX, prevBalLeanZ) > 0.15) {
             poses.LowerTorso.position[0] += prevBalShiftX;
             poses.LowerTorso.position[2] += prevBalShiftZ;
-            // Apply subtle lean in LowerTorso-aligned frame via quaternion composition (avoids Euler twist)
             const leanQ = eulerDegToQuat([prevBalLeanX, 0, prevBalLeanZ], "XYZ");
             poses.UpperTorso.quaternion = mulQuat(leanQ, poses.UpperTorso.quaternion);
             if (Math.abs(prevBalLeanZ) > 1.2) {
@@ -2138,6 +2285,7 @@ export function solvePhysicsAnimation(params) {
             poses,
             supportPolygon: hullPts.length >= 3 ? convexHullXZ(hullPts) : hullPts,
             grounded,
+            teleport: Boolean(meta.teleport),
             contacts: { LeftFoot: leftF, RightFoot: rightF, LeftHand: leftH, RightHand: rightH },
             footPinErr: grounded ? framePinErr : 0,
         });
@@ -2160,6 +2308,7 @@ export function solvePhysicsAnimation(params) {
         time: targetFrames[idx].time,
         name: `Phys_${idx}`,
         airborne: targetFrames[idx].airborne,
+        ...(targetFrames[idx].teleport ? { teleport: true } : {}),
         contacts: rawRecords[idx]?.contacts,
         poses: R15_PART_NAMES.map((joint) => {
             const p = poses[joint];
@@ -2191,5 +2340,557 @@ export function solvePhysicsAnimation(params) {
         ? reduceKeyframesCubicV2(denseSolvedAnimation)
         : denseSolvedAnimation;
 
-    return { rawAnimation, solvedAnimation, physicsReport };
+    return {
+        rawAnimation,
+        solvedAnimation,
+        physicsReport,
+        _internal: {
+            densePoses: integratedPoses,
+            targetFrames,
+            rawRecords,
+            options,
+            fps,
+            frameDt,
+            massScale,
+            floorPenetrationsPrevented,
+            comBalanceCorrectionAvgDeg,
+            peakSpinRatio,
+            midAirFrames,
+        },
+    };
+}
+
+/* ==========================================================================
+   Coupled Two-Character Rigid-Body + Articulated Impact Solver
+   ========================================================================== */
+
+function buildWorldCapsulesFromPose(poses, massKg) {
+    const lt = poses.LowerTorso || { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+    const rootPos = [lt.position[0], 2.25 + lt.position[1], lt.position[2]];
+    const rootQuat = lt.quaternion || [0, 0, 0, 1];
+    const evalKin = evaluateArticulatedBody(poses, rootPos, rootQuat, massKg, 1.0);
+    const capsules = [];
+    let radius = 1.0;
+    for (const def of R15_COLLISION_CAPSULES) {
+        const p = evalKin.worldPos[def.part];
+        const q = evalKin.worldQuat[def.part];
+        const wa = add3(p, rotateVecByQuat(def.a, q));
+        const wb = add3(p, rotateVecByQuat(def.b, q));
+        capsules.push({ part: def.part, a: wa, b: wb, radius: def.radius });
+        radius = Math.max(
+            radius,
+            len3(sub3(wa, evalKin.com)) + def.radius,
+            len3(sub3(wb, evalKin.com)) + def.radius
+        );
+    }
+    return { evalKin, capsules, radius };
+}
+
+function measurePairCapsuleMaxPenetration(capInfoA, capInfoB) {
+    const maxDist = capInfoA.radius + capInfoB.radius + 0.12;
+    if (len3(sub3(capInfoA.evalKin.com, capInfoB.evalKin.com)) > maxDist) {
+        return { maxPen: 0, deepest: null, overlaps: [] };
+    }
+    const overlaps = [];
+    let maxPen = 0;
+    let deepest = null;
+    for (let i = 0; i < capInfoA.capsules.length; i++) {
+        const ca = capInfoA.capsules[i];
+        for (let j = 0; j < capInfoB.capsules.length; j++) {
+            const cb = capInfoB.capsules[j];
+            const minR = ca.radius + cb.radius;
+            const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
+            if (res.distSq < minR * minR) {
+                const d = Math.sqrt(Math.max(0, res.distSq));
+                const pen = minR - d;
+                const normal = d > 1e-6
+                    ? scale3(sub3(res.c2, res.c1), 1 / d)
+                    : norm3(sub3(capInfoB.evalKin.com, capInfoA.evalKin.com));
+                const pt = add3(res.c1, scale3(normal, Math.max(0, ca.radius - pen * 0.5)));
+                const entry = { capIdxA: i, capIdxB: j, partA: ca.part, partB: cb.part, pen, normal, pt };
+                overlaps.push(entry);
+                if (pen > maxPen) {
+                    maxPen = pen;
+                    deepest = entry;
+                }
+            }
+        }
+    }
+    return { maxPen, deepest, overlaps };
+}
+
+function makeReactionState() {
+    const off = {};
+    const vel = {};
+    for (const part of R15_PART_NAMES) {
+        off[part] = [0, 0, 0];
+        vel[part] = [0, 0, 0];
+    }
+    return {
+        posOff: [0, 0, 0],
+        velOff: [0, 0, 0],
+        angMomOff: [0, 0, 0],
+        rotOffQ: [0, 0, 0, 1],
+        whipOff: off,
+        whipVel: vel,
+    };
+}
+
+function injectCoupledLimbWhip(state, partName, impulseNs, contactPtWorld, evalKin, rootQuat, massKg) {
+    const jMag = len3(impulseNs);
+    if (jMag < 0.8) return;
+    const spec = R15_HIERARCHY[partName] || R15_HIERARCHY.UpperTorso;
+    const partMass = Math.max(0.8, spec.mass * (massKg / BASE_R15_MASS));
+    const jLocal = rotateVecByQuat(scale3(impulseNs, 1 / jMag), conjQuat(rootQuat));
+    const strength = clampNum((jMag / (partMass * 13)) * Math.pow(BASE_R15_MASS / massKg, 0.35), 0, 1.35);
+
+    const kick = (target, gain, axisOverride = null) => {
+        const wv = state.whipVel[target];
+        if (!wv) return;
+        const axis = axisOverride || cross3([0, 1, 0], jLocal);
+        const aLen = len3(axis);
+        if (aLen < 1e-4) return;
+        const dv = scale3(axis, (strength * gain) / aLen);
+        const next = add3(wv, dv);
+        const nLen = len3(next);
+        state.whipVel[target] = nLen > 12 ? scale3(next, 12 / nLen) : next;
+    };
+
+    kick(partName, 4.8);
+    const rLocal = rotateVecByQuat(sub3(contactPtWorld, evalKin.com), conjQuat(rootQuat));
+    const torqueAxis = cross3(rLocal, jLocal);
+    kick("UpperTorso", 3.1, torqueAxis);
+    kick("Head", 2.2, scale3(torqueAxis, -0.68));
+    if (partName.includes("Right") || rLocal[0] > 0.2) {
+        kick("LeftUpperArm", 2.6, [-jLocal[2], 0, -0.75]);
+        kick("RightUpperArm", 1.8, [-0.55, 0, 0.45]);
+    } else {
+        kick("RightUpperArm", 2.6, [-jLocal[2], 0, 0.75]);
+        kick("LeftUpperArm", 1.8, [-0.55, 0, -0.45]);
+    }
+}
+
+/**
+ * Solves two interacting R15 animations together with real mass-weighted Newton's 3rd Law
+ * momentum transfer, rotational collision torque, articulated hit-whip reactions, multi-pass
+ * capsule-capsule NGS separation (zero pass-through), and teleport discontinuity handling.
+ */
+export function solveTwoCharacterPhysicsAnimation(params) {
+    const fps = Math.max(12, Math.min(240, Math.round(Number(params.fps) || 60)));
+    const bakeMode = params.bakeMode === "reduced" ? "reduced" : "dense";
+    const baseOpts = { ...DEFAULT_PHYSICS_OPTIONS, ...(params.physics ?? {}) };
+    const optsA = { ...baseOpts, ...(params.primaryPhysics ?? {}) };
+    const optsB = { ...baseOpts, ...(params.targetPhysics ?? {}) };
+
+    const resA = solvePhysicsAnimation({
+        name: params.name || "Character A",
+        duration: params.duration,
+        loop: params.loop,
+        priority: params.priority,
+        source: params.source ?? "Blocking Poses",
+        fps,
+        bakeMode: "dense",
+        blockingPoses: params.blockingPoses,
+        physics: optsA,
+    });
+
+    const targetPoses = params.targetBlockingPoses;
+    if (!Array.isArray(targetPoses) || targetPoses.length < 2) {
+        return {
+            ...resA,
+            targetRawAnimation: null,
+            targetSolvedAnimation: null,
+            targetPhysicsReport: null,
+            interaction: null,
+        };
+    }
+
+    const resB = solvePhysicsAnimation({
+        name: `${params.name || "Animation"} (Target)`,
+        duration: params.duration,
+        loop: params.loop,
+        priority: params.priority,
+        source: params.source ?? "Blocking Poses",
+        fps,
+        bakeMode: "dense",
+        blockingPoses: targetPoses,
+        physics: optsB,
+    });
+
+    const posesA = resA._internal.densePoses;
+    const posesB = resB._internal.densePoses;
+    const framesA = resA._internal.targetFrames;
+    const framesB = resB._internal.targetFrames;
+    const frameDt = resA._internal.frameDt;
+    const massA = clampNum(optsA.massKg ?? BASE_R15_MASS, 25, 180);
+    const massB = clampNum(optsB.massKg ?? BASE_R15_MASS, 25, 180);
+    const massScaleA = massA / BASE_R15_MASS;
+    const massScaleB = massB / BASE_R15_MASS;
+    const invMA = 1 / massA;
+    const invMB = 1 / massB;
+    const restitution = clampNum(params.restitution ?? 0.36, 0.05, 0.85);
+    const N = Math.min(posesA.length, posesB.length);
+    const markers = Array.isArray(params.markers) ? params.markers : [];
+    const strikeMarkers = markers.filter((m) => m && (m.effect === "impact" || m.effect === "launch"));
+
+    // Compute uncoupled base world velocities (zeroed across teleport boundaries!)
+    const baseKinA = posesA.map((p) => buildWorldCapsulesFromPose(p, massA));
+    const baseKinB = posesB.map((p) => buildWorldCapsulesFromPose(p, massB));
+
+    const computeBaseVel = (kinList, frameMeta, idx) => {
+        if (frameMeta[idx]?.teleport) return [0, 0, 0];
+        const i0 = (idx > 0 && !frameMeta[idx]?.teleport) ? idx - 1 : idx;
+        const i1 = (idx + 1 < N && !frameMeta[idx + 1]?.teleport) ? idx + 1 : idx;
+        if (i1 <= i0) return [0, 0, 0];
+        return scale3(sub3(kinList[i1].evalKin.com, kinList[i0].evalKin.com), 1 / ((i1 - i0) * frameDt));
+    };
+
+    const stA = makeReactionState();
+    const stB = makeReactionState();
+    let maxPenBefore = 0;
+    let maxPenAfter = 0;
+    let peakImpulseNs = 0;
+    let contactFrames = 0;
+    let totalContactImpulses = 0;
+    let floorGuardsTriggered = 0;
+
+    const coupledPosesA = [];
+    const coupledPosesB = [];
+    const coupledRecordsA = [];
+    const coupledRecordsB = [];
+
+    const clonePoseFrame = (src) => {
+        const out = {};
+        for (const k of R15_PART_NAMES) {
+            out[k] = { position: [...src[k].position], quaternion: [...src[k].quaternion] };
+        }
+        return out;
+    };
+
+    const applyStateToPose = (basePose, st, massScale) => {
+        const out = clonePoseFrame(basePose);
+        out.LowerTorso.position[0] += st.posOff[0];
+        out.LowerTorso.position[1] += st.posOff[1];
+        out.LowerTorso.position[2] += st.posOff[2];
+        out.LowerTorso.quaternion = mulQuat(st.rotOffQ, out.LowerTorso.quaternion);
+        for (const part of R15_PART_NAMES) {
+            if (part === "HumanoidRootPart" || part === "LowerTorso") continue;
+            const wOff = st.whipOff[part];
+            if (len3(wOff) > 1e-4) {
+                out[part].quaternion = applyAngularVelocity(out[part].quaternion, wOff, 1);
+            }
+        }
+        // Keep knees/elbows inside anatomical ranges
+        for (const knee of ["LeftLowerLeg", "RightLowerLeg"]) {
+            const kd = quatToEulerDeg(out[knee].quaternion);
+            if (kd[0] > 0 || kd[0] < -142) {
+                out[knee].quaternion = eulerDegToQuat([clampNum(kd[0], -142, 0), clampNum(kd[1], -12, 12), clampNum(kd[2], -12, 12)], "XYZ");
+            }
+        }
+        for (const elbow of ["LeftLowerArm", "RightLowerArm"]) {
+            const ed = quatToEulerDeg(out[elbow].quaternion);
+            if (ed[0] < 0 || ed[0] > 148) {
+                out[elbow].quaternion = eulerDegToQuat([clampNum(ed[0], 0, 148), clampNum(ed[1], -22, 22), clampNum(ed[2], -18, 18)], "XYZ");
+            }
+        }
+        return out;
+    };
+
+    const integrateReactionState = (st, meta, evalKin, dt) => {
+        if (meta.teleport) {
+            st.posOff = [0, 0, 0];
+            st.velOff = [0, 0, 0];
+            st.angMomOff = [0, 0, 0];
+            st.rotOffQ = [0, 0, 0, 1];
+            for (const part of R15_PART_NAMES) {
+                st.whipOff[part] = [0, 0, 0];
+                st.whipVel[part] = [0, 0, 0];
+            }
+            return;
+        }
+        // Integrate momentum displacement with smooth posture recovery so sequences settle cleanly
+        const velDamp = meta.airborne ? Math.exp(-dt * 2.2) : Math.exp(-dt * 6.5);
+        const posSpring = meta.airborne ? 1.4 : 4.2;
+        st.velOff = add3(scale3(st.velOff, velDamp), scale3(st.posOff, -posSpring * dt));
+        const vMag = len3(st.velOff);
+        if (vMag > 36) st.velOff = scale3(st.velOff, 36 / vMag);
+        st.posOff = add3(st.posOff, scale3(st.velOff, dt));
+        const pMag = len3(st.posOff);
+        if (pMag > 4.5) st.posOff = scale3(st.posOff, 4.5 / pMag);
+
+        // Rotational impact recoil decay
+        st.angMomOff = scale3(st.angMomOff, Math.exp(-dt * (meta.airborne ? 2.4 : 5.8)));
+        const omegaOff = m3MulVec(evalKin.inertiaInvWorld, st.angMomOff);
+        const wLen = len3(omegaOff);
+        const safeOmega = wLen > 14 ? scale3(omegaOff, 14 / wLen) : omegaOff;
+        if (len3(safeOmega) > 1e-4) {
+            st.rotOffQ = applyAngularVelocity(st.rotOffQ, safeOmega, dt);
+        }
+        st.rotOffQ = slerpQuat(st.rotOffQ, [0, 0, 0, 1], clampNum(dt * (meta.airborne ? 1.8 : 4.8), 0, 0.4));
+
+        // Articulated limb whip spring-damper
+        for (const part of R15_PART_NAMES) {
+            if (part === "HumanoidRootPart" || part === "LowerTorso") continue;
+            const spec = R15_HIERARCHY[part];
+            const kW = 92 / Math.max(0.5, spec.inertiaFactor);
+            const cW = 2 * Math.sqrt(kW) * 0.72;
+            const acc = sub3(scale3(st.whipOff[part], -kW), scale3(st.whipVel[part], cW));
+            st.whipVel[part] = add3(st.whipVel[part], scale3(acc, dt));
+            st.whipOff[part] = add3(st.whipOff[part], scale3(st.whipVel[part], dt));
+            const offLen = len3(st.whipOff[part]);
+            if (offLen > 0.65) st.whipOff[part] = scale3(st.whipOff[part], 0.65 / offLen);
+        }
+    };
+
+    for (let i = 0; i < N; i++) {
+        const metaA = framesA[i];
+        const metaB = framesB[i];
+        const t = metaA.time;
+
+        integrateReactionState(stA, metaA, baseKinA[i].evalKin, frameDt);
+        integrateReactionState(stB, metaB, baseKinB[i].evalKin, frameDt);
+
+        const poseA = applyStateToPose(posesA[i], stA, massScaleA);
+        const poseB = applyStateToPose(posesB[i], stB, massScaleB);
+
+        const capBeforeA = buildWorldCapsulesFromPose(poseA, massA);
+        const capBeforeB = buildWorldCapsulesFromPose(poseB, massB);
+        const rawOverlap = measurePairCapsuleMaxPenetration(baseKinA[i], baseKinB[i]);
+        if (rawOverlap.maxPen > maxPenBefore) maxPenBefore = rawOverlap.maxPen;
+
+        const det = measurePairCapsuleMaxPenetration(capBeforeA, capBeforeB);
+        const nearStrikeMarker = strikeMarkers.some((m) => Math.abs(m.time - t) <= Math.max(0.06, frameDt * 2.2));
+        const pairComDist = len3(sub3(capBeforeB.evalKin.com, capBeforeA.evalKin.com));
+
+        if (!metaA.teleport && !metaB.teleport && (det.overlaps.length > 0 || (nearStrikeMarker && pairComDist < 4.8))) {
+            const baseVelA = computeBaseVel(baseKinA, framesA, i);
+            const baseVelB = computeBaseVel(baseKinB, framesB, i);
+            const vA = add3(baseVelA, stA.velOff);
+            const vB = add3(baseVelB, stB.velOff);
+
+            // Process up to 3 deepest simultaneous contacts for stable momentum exchange
+            const sortedOverlaps = [...det.overlaps].sort((x, y) => y.pen - x.pen).slice(0, 3);
+            if (sortedOverlaps.length === 0 && nearStrikeMarker) {
+                // Near an explicit impact/launch marker with close proximity, find closest capsule pair
+                let minD = Infinity;
+                let bestC = null;
+                for (let ci = 0; ci < capBeforeA.capsules.length; ci++) {
+                    const ca = capBeforeA.capsules[ci];
+                    for (let cj = 0; cj < capBeforeB.capsules.length; cj++) {
+                        const cb = capBeforeB.capsules[cj];
+                        const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
+                        const d = Math.sqrt(Math.max(0, res.distSq)) - (ca.radius + cb.radius);
+                        if (d < minD) {
+                            minD = d;
+                            const sep = sub3(res.c2, res.c1);
+                            const n = len3(sep) > 1e-5 ? norm3(sep) : norm3(sub3(capBeforeB.evalKin.com, capBeforeA.evalKin.com));
+                            bestC = { capIdxA: ci, capIdxB: cj, partA: ca.part, partB: cb.part, pen: 0, normal: n, pt: scale3(add3(res.c1, res.c2), 0.5) };
+                        }
+                    }
+                }
+                if (bestC && minD < 0.85) sortedOverlaps.push(bestC);
+            }
+
+            if (sortedOverlaps.length > 0) contactFrames++;
+
+            for (const c of sortedOverlaps) {
+                const n = c.normal; // A -> B
+                const rAM = scale3(sub3(c.pt, capBeforeA.evalKin.com), STUD_TO_METER);
+                const rBM = scale3(sub3(c.pt, capBeforeB.evalKin.com), STUD_TO_METER);
+                const omegaA = m3MulVec(capBeforeA.evalKin.inertiaInvWorld, stA.angMomOff);
+                const omegaB = m3MulVec(capBeforeB.evalKin.inertiaInvWorld, stB.angMomOff);
+                const vPtA = add3(scale3(vA, STUD_TO_METER), cross3(omegaA, rAM));
+                const vPtB = add3(scale3(vB, STUD_TO_METER), cross3(omegaB, rBM));
+                const vn = dot3(sub3(vPtB, vPtA), n);
+
+                const rAxN = cross3(rAM, n);
+                const rBxN = cross3(rBM, n);
+                const effInv = invMA + invMB
+                    + dot3(cross3(m3MulVec(capBeforeA.evalKin.inertiaInvWorld, rAxN), rAM), n)
+                    + dot3(cross3(m3MulVec(capBeforeB.evalKin.inertiaInvWorld, rBxN), rBM), n);
+
+                if (effInv > 1e-6 && vn < -0.08) {
+                    const share = 1 / sortedOverlaps.length;
+                    const maxJn = Math.max(massA, massB) * 14 * share;
+                    const jn = clampNum((-(1 + restitution) * vn / effInv) * share, 0, maxJn);
+                    if (jn > 0.5) {
+                        const jVec = scale3(n, jn);
+                        // Exact Newton's 3rd Law: m_A Δv_A + m_B Δv_B = 0
+                        stA.velOff = add3(stA.velOff, scale3(jVec, -invMA * (1 / STUD_TO_METER)));
+                        stB.velOff = add3(stB.velOff, scale3(jVec, invMB * (1 / STUD_TO_METER)));
+                        stA.angMomOff = sub3(stA.angMomOff, cross3(rAM, jVec));
+                        stB.angMomOff = add3(stB.angMomOff, cross3(rBM, jVec));
+
+                        injectCoupledLimbWhip(stA, c.partA, scale3(jVec, -1), c.pt, capBeforeA.evalKin, poseA.LowerTorso.quaternion, massA);
+                        injectCoupledLimbWhip(stB, c.partB, jVec, c.pt, capBeforeB.evalKin, poseB.LowerTorso.quaternion, massB);
+
+                        totalContactImpulses += jn;
+                        if (jn > peakImpulseNs) peakImpulseNs = jn;
+                    }
+                }
+            }
+
+            // 4-iteration NGS capsule-capsule positional separation (prevents body pass-through!)
+            const SLOP = 0.008;
+            const PERCENT = 0.86;
+            for (let iter = 0; iter < 4; iter++) {
+                const capNowA = buildWorldCapsulesFromPose(poseA, massA);
+                const capNowB = buildWorldCapsulesFromPose(poseB, massB);
+                const stepDet = measurePairCapsuleMaxPenetration(capNowA, capNowB);
+                if (stepDet.overlaps.length === 0) break;
+                let maxIterPen = 0;
+                for (const c of stepDet.overlaps) {
+                    const ca = capNowA.capsules[c.capIdxA];
+                    const cb = capNowB.capsules[c.capIdxB];
+                    const res = closestPointsSegmentSegment(ca.a, ca.b, cb.a, cb.b);
+                    const minR = ca.radius + cb.radius;
+                    if (res.distSq >= minR * minR) continue;
+                    const d = Math.sqrt(Math.max(0, res.distSq));
+                    const corrPen = minR - d - SLOP;
+                    if (corrPen <= 0) continue;
+                    if (corrPen > maxIterPen) maxIterPen = corrPen;
+                    let sepN = d > 1e-6 ? scale3(sub3(res.c2, res.c1), 1 / d) : c.normal;
+                    // When both are grounded, bias separation horizontally so neither gets driven below floor
+                    if (!metaA.airborne && !metaB.airborne && Math.abs(sepN[1]) > 0.35) {
+                        const h = [sepN[0], 0, sepN[2]];
+                        if (len3(h) > 0.1) sepN = norm3(h);
+                    }
+                    const disp = Math.min(0.65, corrPen * PERCENT);
+                    const corrMag = disp / (invMA + invMB);
+                    const dispA = scale3(sepN, -corrMag * invMA);
+                    const dispB = scale3(sepN, corrMag * invMB);
+                    poseA.LowerTorso.position = add3(poseA.LowerTorso.position, dispA);
+                    poseB.LowerTorso.position = add3(poseB.LowerTorso.position, dispB);
+                    stA.posOff = add3(stA.posOff, dispA);
+                    stB.posOff = add3(stB.posOff, dispB);
+                }
+                if (maxIterPen < 0.004) break;
+            }
+        }
+
+        // Strict floor guard after coupled separation so downward slams never sink through y = 0
+        for (const [pose, ms] of [[poseA, massScaleA], [poseB, massScaleB]]) {
+            const kFloor = computeR15Kinematics(pose, ms);
+            const lowestFoot = Math.min(kFloor.leftFootMinY, kFloor.rightFootMinY);
+            if (lowestFoot < -0.002) {
+                pose.LowerTorso.position[1] += -lowestFoot + 0.002;
+                floorGuardsTriggered++;
+            }
+        }
+
+        const capAfterA = buildWorldCapsulesFromPose(poseA, massA);
+        const capAfterB = buildWorldCapsulesFromPose(poseB, massB);
+        const afterDet = measurePairCapsuleMaxPenetration(capAfterA, capAfterB);
+        if (afterDet.maxPen > maxPenAfter) maxPenAfter = afterDet.maxPen;
+
+        coupledPosesA.push(poseA);
+        coupledPosesB.push(poseB);
+
+        const pushRecord = (recList, pose, meta, ms) => {
+            const kFinal = computeR15Kinematics(pose, ms);
+            const leftF = !meta.airborne && kFinal.leftFootMinY <= 0.18;
+            const rightF = !meta.airborne && kFinal.rightFootMinY <= 0.18;
+            const leftH = meta.leftHandPinned || kFinal.leftHandPos[1] <= 0.25;
+            const rightH = meta.rightHandPinned || kFinal.rightHandPos[1] <= 0.25;
+            const grounded = leftF || rightF || leftH || rightH;
+            const hullPts = [];
+            if (leftF) hullPts.push(...kFinal.leftFootCornersXZ);
+            if (rightF) hullPts.push(...kFinal.rightFootCornersXZ);
+            if (leftH) hullPts.push([round3(kFinal.leftHandPos[0]), round3(kFinal.leftHandPos[2])]);
+            if (rightH) hullPts.push([round3(kFinal.rightHandPos[0]), round3(kFinal.rightHandPos[2])]);
+            recList.push({
+                time: meta.time,
+                kin: kFinal,
+                poses: pose,
+                supportPolygon: hullPts.length >= 3 ? convexHullXZ(hullPts) : hullPts,
+                grounded,
+                teleport: Boolean(meta.teleport),
+                contacts: { LeftFoot: leftF, RightFoot: rightF, LeftHand: leftH, RightHand: rightH },
+                footPinErr: 0,
+            });
+        };
+        pushRecord(coupledRecordsA, poseA, metaA, massScaleA);
+        pushRecord(coupledRecordsB, poseB, metaB, massScaleB);
+    }
+
+    const buildOutputAnim = (baseAnim, posesList, frameMeta, recList) => {
+        const dense = {
+            ...baseAnim,
+            source: "AnimAi AutoPhysics V4.5 (Coupled AeroPro)",
+            updatedAt: new Date().toISOString(),
+            keyframes: posesList.map((poses, idx) => ({
+                time: frameMeta[idx].time,
+                name: `Phys_${idx}`,
+                airborne: frameMeta[idx].airborne,
+                ...(frameMeta[idx].teleport ? { teleport: true } : {}),
+                contacts: recList[idx]?.contacts,
+                poses: R15_PART_NAMES.map((joint) => {
+                    const p = poses[joint];
+                    return {
+                        joint,
+                        position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
+                        rotationDeg: quatToEulerDeg(p.quaternion),
+                        quaternion: p.quaternion,
+                        easingStyle: "Linear",
+                        easingDirection: "Out",
+                        weight: 1,
+                    };
+                }),
+            })),
+        };
+        return bakeMode === "reduced" ? reduceKeyframesCubicV2(dense) : dense;
+    };
+
+    const solvedAnimA = buildOutputAnim(resA.solvedAnimation, coupledPosesA, framesA, coupledRecordsA);
+    const solvedAnimB = buildOutputAnim(resB.solvedAnimation, coupledPosesB, framesB, coupledRecordsB);
+
+    const interaction = {
+        coupled: true,
+        contactFrames,
+        peakImpulseNs: round2(peakImpulseNs),
+        totalImpulseNs: round2(totalContactImpulses),
+        maxPenetrationBeforeStuds: round3(maxPenBefore),
+        maxPenetrationAfterStuds: round3(maxPenAfter),
+        massRatio: round2(massA / massB),
+    };
+
+    const physicsReport = {
+        ...finalizePhysicsReport({
+            fps,
+            bakeMode,
+            options: resA._internal.options,
+            frameDt,
+            rawRecords: coupledRecordsA,
+            floorPenetrationsPrevented: resA._internal.floorPenetrationsPrevented + floorGuardsTriggered,
+            comBalanceCorrectionAvgDeg: resA._internal.comBalanceCorrectionAvgDeg,
+            peakSpinRatio: resA._internal.peakSpinRatio,
+            midAirFrames: resA._internal.midAirFrames,
+        }),
+        interaction,
+    };
+
+    const targetPhysicsReport = {
+        ...finalizePhysicsReport({
+            fps,
+            bakeMode,
+            options: resB._internal.options,
+            frameDt,
+            rawRecords: coupledRecordsB,
+            floorPenetrationsPrevented: resB._internal.floorPenetrationsPrevented + floorGuardsTriggered,
+            comBalanceCorrectionAvgDeg: resB._internal.comBalanceCorrectionAvgDeg,
+            peakSpinRatio: resB._internal.peakSpinRatio,
+            midAirFrames: resB._internal.midAirFrames,
+        }),
+        interaction,
+    };
+
+    return {
+        rawAnimation: resA.rawAnimation,
+        solvedAnimation: solvedAnimA,
+        physicsReport,
+        targetRawAnimation: resB.rawAnimation,
+        targetSolvedAnimation: solvedAnimB,
+        targetPhysicsReport,
+        interaction,
+    };
 }
