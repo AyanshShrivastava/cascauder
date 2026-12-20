@@ -33,6 +33,14 @@ function resolvePublicDir(): string {
   return resolve(resolveProjectRoot(), "src", "public");
 }
 
+function resolveFallbackPublicDir(): string | null {
+  const distPublic = join(__dirname, "public");
+  if (existsSync(distPublic)) return distPublic;
+  const srcPublic = resolve(resolveProjectRoot(), "src", "public");
+  if (existsSync(srcPublic)) return srcPublic;
+  return null;
+}
+
 function resolveSharedDir(): string {
   const distShared = join(__dirname, "shared");
   if (existsSync(distShared)) return distShared;
@@ -518,6 +526,10 @@ export async function startPreviewerServer(
   // Static Frontend UI
   const publicDir = resolvePublicDir();
   app.use(express.static(publicDir));
+  const fallbackPublicDir = resolveFallbackPublicDir();
+  if (fallbackPublicDir && fallbackPublicDir !== publicDir) {
+    app.use(express.static(fallbackPublicDir, { index: false }));
+  }
   app.get("/", (_req, res) => {
     res.sendFile(join(publicDir, "index.html"));
   });
