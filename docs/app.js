@@ -222,6 +222,8 @@ const state = {
   theme: loadTheme(),
   mood: "general",
   refineMood: "general",
+  autoMode: false,
+  lastAutoSummary: "",
   currentFps: 60,
   lastPoseScore: null,
   lastToolCalls: [],
@@ -333,6 +335,8 @@ const dom = {
   durationParsed: $("duration-parsed"),
   composeFps: $("compose-fps"),
   composeFpsCustom: $("compose-fps-custom"),
+  btnAuto: $("btn-auto"),
+  autoLabel: $("auto-label"),
   btnSpeak: $("btn-speak"),
   speakLabel: $("speak-label"),
   btnGenerate: $("btn-generate"),
@@ -375,8 +379,9 @@ const dom = {
   statSpeed: $("stat-speed"),
   statSlide: $("stat-slide"),
   statAir: $("stat-air"),
+  statTorque: $("stat-torque"),
 
-  // AutoPhysics V4.5 tuning drawer
+  // AutoPhysics V5 tuning drawer
   btnPhysicsDrawer: $("btn-physics-drawer"),
   autophysicsDrawer: $("autophysics-drawer"),
   apMass: $("ap-mass"),
@@ -399,6 +404,8 @@ const dom = {
   apLiftVal: $("ap-lift-val"),
   apWind: $("ap-wind"),
   apWindVal: $("ap-wind-val"),
+  apFriction: $("ap-friction"),
+  apFrictionVal: $("ap-friction-val"),
   apMomentum: $("ap-momentum"),
   btnApReset: $("btn-ap-reset"),
   btnApResolve: $("btn-ap-resolve"),
@@ -1277,6 +1284,11 @@ function syncAutoPhysicsSliders(opts) {
     dom.apWind.value = String(windZ);
     dom.apWindVal.textContent = `${windZ} st/s`;
   }
+  if (dom.apFriction) {
+    const mu = Number(p.frictionMu ?? 0.8);
+    dom.apFriction.value = mu.toFixed(2);
+    dom.apFrictionVal.textContent = mu.toFixed(2);
+  }
   dom.apMomentum.checked = p.conserveAngularMomentum !== false;
 }
 
@@ -1288,6 +1300,7 @@ function readAutoPhysicsFromDrawer() {
     dragCoefficient: Number(dom.apDrag.value),
     liftCoefficient: dom.apLift ? Number(dom.apLift.value) : 0.34,
     windVelocity: [0, 0, windZ],
+    frictionMu: dom.apFriction ? Number(dom.apFriction.value) : 0.8,
     aerialControl: (Number(dom.apAerial.value) || 0) / 100,
     balanceStrength: (Number(dom.apBalance.value) || 0) / 100,
     footLockStrength: (Number(dom.apFootlock.value) || 0) / 100,
@@ -1297,7 +1310,107 @@ function readAutoPhysicsFromDrawer() {
   };
 }
 
-async function handleGenerate(prompt, mood, duration, isRefine = false) {
+function syncAutoModeUI() {
+  if (!dom.btnAuto) return;
+  dom.btnAuto.setAttribute("aria-pressed", String(state.autoMode));
+  dom.btnAuto.classList.toggle("active", state.autoMode);
+}
+
+async function autoDirectWithGemini(prompt) {
+  const res = await fetch("/api/gemini/auto-direct", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      model: getModel(),
+    }),
+  });
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+  if (!res.ok || !payload?.ok || !payload?.config) {
+    const err = new Error(payload?.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return payload.config;
+}
+
+function applyAutoDirectConfig(config) {
+  const chosenMood = MOOD_PROFILES[config.mood] ? config.mood : "general";
+  state.mood = chosenMood;
+  dom.moodBtns.forEach((b) => b.classList.toggle("active", b.dataset.mood === chosenMood));
+  if (dom.composeDuration && typeof config.duration === "number") {
+    dom.composeDuration.value = `${config.duration.toFixed(2)}s`;
+    updateDurationPreview();
+  }
+  if (typeof config.fps === "number") {
+    state.currentFps = config.fps;
+    syncFpsControls(config.fps);
+  }
+  const profile = MOOD_PROFILES[chosenMood] || MOOD_PROFILES.general;
+  const overrides = {
+    ...profile.physics,
+    ...(config.physics || {}),
+  };
+  state.physicsOverrides = overrides;
+  syncAutoPhysicsSliders({ ...DEFAULT_PHYSICS_OPTIONS, ...overrides });
+  renderMoodPhysicsInfo(chosenMood);
+  const massKg = Math.round(overrides.massKg ?? 72);
+  const mu = Number(overrides.frictionMu ?? 0.8).toFixed(2);
+  state.lastAutoSummary = `Auto: ${profile.label} · ${Number(config.duration).toFixed(2)}s · ${config.fps} FPS · ${massKg} kg · μ ${mu}`;
+  return { mood: chosenMood, duration: config.duration, fps: config.fps, loop: Boolean(config.loop), overrides, reasoning: config.reasoning || "" };
+}
+
+async function handleAutoAction() {
+  stopSpeech();
+  const trimmed = (dom.promptTextarea.value || "").trim();
+  if (!trimmed) {
+    state.autoMode = !state.autoMode;
+    syncAutoModeUI();
+    showNotice(
+      dom.composeStatus,
+      state.autoMode
+        ? "Auto mode ON — enter a prompt and Generate will automatically choose mood, FPS, duration, and physics."
+        : "Auto mode OFF — using your manual mood, FPS, and duration controls.",
+      state.autoMode ? "ok" : ""
+    );
+    return;
+  }
+
+  state.autoMode = true;
+  syncAutoModeUI();
+  state.busy = true;
+  if (dom.btnAuto) dom.btnAuto.disabled = true;
+  if (dom.btnGenerate) dom.btnGenerate.disabled = true;
+  if (dom.autoLabel) dom.autoLabel.textContent = "Auto…";
+  showNotice(dom.composeStatus, "Auto is analyzing your prompt for mood, FPS, duration, and physics…", "");
+
+  try {
+    const config = await autoDirectWithGemini(trimmed);
+    const applied = applyAutoDirectConfig(config);
+    const reasonSuffix = applied.reasoning ? ` — ${applied.reasoning}` : "";
+    showNotice(dom.composeStatus, `${state.lastAutoSummary}${reasonSuffix}`, "ok");
+    state.busy = false;
+    await handleGenerate(trimmed, applied.mood, applied.duration, false, {
+      preserveOverrides: true,
+      loopOverride: applied.loop,
+      autoSummary: state.lastAutoSummary,
+    });
+  } catch (err) {
+    showNotice(dom.composeStatus, `Auto setup failed: ${err.message}.`, "error");
+  } finally {
+    state.busy = false;
+    if (dom.btnAuto) dom.btnAuto.disabled = false;
+    if (dom.btnGenerate) dom.btnGenerate.disabled = false;
+    if (dom.autoLabel) dom.autoLabel.textContent = "Auto";
+  }
+}
+
+async function handleGenerate(prompt, mood, duration, isRefine = false, opts = {}) {
   const trimmed = (prompt || "").trim();
   if (!trimmed) {
     showNotice(dom.composeStatus, "Please describe the animation you want to create.", "warn");
@@ -1305,14 +1418,18 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     return;
   }
 
+  const preserveOverrides = Boolean(opts.preserveOverrides);
+  const autoSummary = opts.autoSummary || "";
+  const loopOverride = typeof opts.loopOverride === "boolean" ? opts.loopOverride : null;
   const targetFps = resolveFps(dom.composeFps, dom.composeFpsCustom);
   syncFpsControls(targetFps);
 
   state.busy = true;
   dom.btnGenerate.disabled = true;
+  if (dom.btnAuto) dom.btnAuto.disabled = true;
   dom.btnApplyRefine.disabled = true;
   dom.generateLabel.textContent = "Drafting…";
-  showNotice(dom.composeStatus, "", "");
+  if (!autoSummary) showNotice(dom.composeStatus, "", "");
   showNotice(dom.previewNotice, "", "");
 
   if (isRefine) {
@@ -1338,18 +1455,19 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     state.lastPoseScore = draft.poseScore ?? null;
     state.lastToolCalls = draft.toolCallsUsed || [];
 
-    // Always run real-world mood-calibrated physics on the AI-drafted poses
-    dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} AeroPro physics @ ${targetFps} FPS…`;
+    // Always run real-world Cascadeur + OpenSim V5 physics on the AI-drafted poses
+    dom.solvingLabel.textContent = `Solving ${MOOD_PROFILES[mood]?.label || ""} V5 physics @ ${targetFps} FPS…`;
     await new Promise((r) => setTimeout(r, 12));
 
     const toolNote = draft.toolCallsUsed?.length ? ` · ${draft.toolCallsUsed.length} tools` : "";
-    const sourceLabel = `Gemini (${draft.model})${toolNote} + AutoPhysics V4.5 (${targetFps} FPS)`;
+    const autoNote = autoSummary ? " · Auto" : "";
+    const sourceLabel = `Gemini (${draft.model})${toolNote}${autoNote} + AutoPhysics V5 (${targetFps} FPS)`;
 
-    if (!isRefine) state.physicsOverrides = null;
+    if (!isRefine && !preserveOverrides) state.physicsOverrides = null;
     runPhysicsSolve({
       name: isRefine ? state.solvedAnimation?.name || draft.name : draft.name,
       duration,
-      loop: draft.loop,
+      loop: loopOverride !== null ? loopOverride : draft.loop,
       mood,
       blockingPoses: draft.blockingPoses,
       targetBlockingPoses: draft.targetBlockingPoses,
@@ -1366,10 +1484,11 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
     const fixNote = fixCount > 0 ? ` Auto-repaired ${fixCount} joint/floor issue(s).` : "";
     const dualNote = draft.targetBlockingPoses ? " Two characters synced." : "";
     const markNote = draft.markers?.length ? ` ${draft.markers.length} marker(s) added.` : "";
+    const intentSummary = state.physicsReport?.poseIntent?.summary ? ` Phases: ${state.physicsReport.poseIntent.summary}.` : "";
     if (isRefine) {
-      showNotice(dom.previewNotice, `Updated poses and re-solved AeroPro physics at ${targetFps} FPS.${dualNote}${markNote}${fixNote}`, "ok");
-    } else if (fixNote || dualNote || markNote) {
-      showNotice(dom.previewNotice, `Pose score ${draft.poseScore}/100.${dualNote}${markNote}${fixNote}`, "ok");
+      showNotice(dom.previewNotice, `Updated poses and re-solved V5 physics at ${targetFps} FPS.${dualNote}${markNote}${fixNote}`, "ok");
+    } else if (autoSummary || fixNote || dualNote || markNote || intentSummary) {
+      showNotice(dom.previewNotice, `${autoSummary ? `${autoSummary} · ` : ""}Pose score ${draft.poseScore}/100.${dualNote}${markNote}${fixNote}${intentSummary}`, "ok");
     }
 
     dom.refineCard.classList.add("hidden");
@@ -1383,6 +1502,7 @@ async function handleGenerate(prompt, mood, duration, isRefine = false) {
   } finally {
     state.busy = false;
     dom.btnGenerate.disabled = false;
+    if (dom.btnAuto) dom.btnAuto.disabled = false;
     dom.btnApplyRefine.disabled = false;
     dom.generateLabel.textContent = "Generate";
     dom.solvingOverlay.classList.add("hidden");
@@ -1615,7 +1735,7 @@ function syncPreviewUI() {
     ? `${anim.keyframes.length} frames · ${fpsUsed} FPS · ${markerCount} markers`
     : `${anim.keyframes.length} frames · ${fpsUsed} FPS`;
   const scoreSuffix = typeof state.lastPoseScore === "number" ? ` · Pose ${state.lastPoseScore}/100` : "";
-  dom.metaSource.textContent = `${anim.source || "AutoPhysics V4.5"}${scoreSuffix}`;
+  dom.metaSource.textContent = `${anim.source || "AutoPhysics V5"}${scoreSuffix}`;
 
   dom.timeMax.textContent = anim.duration.toFixed(2);
   dom.scrubber.max = String(anim.duration);
@@ -1646,7 +1766,7 @@ function syncPreviewUI() {
     .join("");
   dom.scrubberMarkers.innerHTML = kfDotsHtml + evDotsHtml;
 
-  // Real physics report metrics (AnimAi-AutoPhysics-V4.5-AeroPro)
+  // Real physics report metrics (AnimAi-AutoPhysics-V5-Cascadeur-OpenSim)
   const rep = state.physicsReport;
   const aero = rep?.aerodynamics;
   const zmpPct = rep?.momentum?.zmpStabilityPct;
@@ -1707,6 +1827,15 @@ function syncPreviewUI() {
   dom.statAir.title = aero
     ? `Airborne frames · peak altitude ${aero.peakAltitudeStuds.toFixed(2)} studs · spin speedup ${aero.peakSpinRatio.toFixed(2)}×`
     : "Frames spent airborne";
+
+  if (dom.statTorque) {
+    const bio = rep?.biomechanics;
+    const tNm = bio?.peakJointTorqueNm;
+    dom.statTorque.textContent = typeof tNm === "number" ? `${Math.round(tNm)} Nm` : "—";
+    dom.statTorque.title = bio
+      ? `OpenSim V5 · Peak net torque ${tNm.toFixed(1)} Nm · Mean muscle activation ${Math.round((bio.meanMuscleActivation ?? 0) * 100)}% · Friction μ ${bio.frictionMu.toFixed(2)} (peak util ${(bio.peakFrictionUtil ?? 0).toFixed(2)}, ${bio.frictionSlipFrames ?? 0} slip frames)`
+      : "Estimated peak net joint torque (inverse dynamics)";
+  }
 
   syncAutoPhysicsSliders(rep?.options);
 
@@ -2065,10 +2194,12 @@ function validateStudioPoses() {
     ...profile.physics,
   });
   dom.studioScoreMeta.textContent = `Score: ${report.score}/100`;
+  const phaseNote = report.poseIntent?.summary ? ` · Phases: ${report.poseIntent.summary}` : "";
   if (!report.issues?.length) {
-    showNotice(dom.studioNotice, `All ${sorted.length} poses look clean (${report.score}/100). Ready to solve physics in-betweens!`, "ok");
+    showNotice(dom.studioNotice, `All ${sorted.length} poses look clean (${report.score}/100)${phaseNote}. Ready to solve!`, "ok");
   } else {
-    showNotice(dom.studioNotice, `Score ${report.score}/100 · ${report.issues.slice(0, 3).join(" | ")}`, "warn");
+    const issueSummary = report.issues.slice(0, 2).map((i) => `${i.pose}: ${i.problems[0]}`).join(" | ");
+    showNotice(dom.studioNotice, `Score ${report.score}/100${phaseNote} · ${issueSummary}`, "warn");
   }
 }
 
@@ -2091,14 +2222,15 @@ function solveStudioInBetweens() {
     loop: false,
     mood: moodKey,
     blockingPoses: repaired.poses,
-    source: `Pose Studio + AutoPhysics V4.5 (${fps} FPS)`,
+    source: `Pose Studio + AutoPhysics V5 (${fps} FPS)`,
     fps,
   });
   renderMoodPhysicsInfo(moodKey);
   openPreviewView();
   const fixCount = Number(repaired.fixes) || 0;
   const fixNote = fixCount > 0 ? ` Auto-adjusted ${fixCount} limit(s).` : "";
-  showNotice(dom.previewNotice, `Solved ${state.solvedAnimation.keyframes.length} AeroPro physics frames at ${fps} FPS.${fixNote}`, "ok");
+  const intentNote = state.physicsReport?.poseIntent?.summary ? ` Phases: ${state.physicsReport.poseIntent.summary}.` : "";
+  showNotice(dom.previewNotice, `Solved ${state.solvedAnimation.keyframes.length} Cascadeur/OpenSim V5 frames at ${fps} FPS.${fixNote}${intentNote}`, "ok");
 }
 
 function saveCurrentSession() {
@@ -2296,7 +2428,8 @@ function bindEvents() {
     });
   });
 
-  // Speech dictation buttons
+  // Auto button & Speech dictation
+  dom.btnAuto?.addEventListener("click", handleAutoAction);
   dom.btnSpeak.addEventListener("click", () => toggleSpeech("compose"));
   dom.btnRefineSpeak.addEventListener("click", () => toggleSpeech("refine"));
 
@@ -2323,9 +2456,13 @@ function bindEvents() {
     state.currentFps = resolveFps(dom.studioFps, dom.studioFpsCustom);
   });
 
-  // Generate
+  // Generate (if Auto mode is toggled ON, auto-direct mood/FPS/duration/physics first)
   dom.btnGenerate.addEventListener("click", () => {
     stopSpeech();
+    if (state.autoMode && (dom.promptTextarea.value || "").trim()) {
+      handleAutoAction();
+      return;
+    }
     const parsedDuration = updateDurationPreview();
     if (!parsedDuration.ok) {
       showNotice(
@@ -2399,7 +2536,7 @@ function bindEvents() {
     syncPreviewUI();
   });
 
-  // AutoPhysics V4.5 real-time tuning drawer
+  // AutoPhysics V5 real-time tuning drawer
   dom.btnPhysicsDrawer.addEventListener("click", () => {
     const isHidden = dom.autophysicsDrawer.classList.toggle("hidden");
     dom.btnPhysicsDrawer.setAttribute("aria-expanded", String(!isHidden));
@@ -2417,8 +2554,9 @@ function bindEvents() {
     dom.apSpringVal.textContent = dom.apSpring.value;
     if (dom.apLiftVal) dom.apLiftVal.textContent = Number(dom.apLift.value).toFixed(2);
     if (dom.apWindVal) dom.apWindVal.textContent = `${dom.apWind.value} st/s`;
+    if (dom.apFrictionVal && dom.apFriction) dom.apFrictionVal.textContent = Number(dom.apFriction.value).toFixed(2);
   };
-  [dom.apMass, dom.apGravity, dom.apDrag, dom.apAerial, dom.apBalance, dom.apFootlock, dom.apCushion, dom.apSpring, dom.apLift, dom.apWind]
+  [dom.apMass, dom.apGravity, dom.apDrag, dom.apAerial, dom.apBalance, dom.apFootlock, dom.apCushion, dom.apSpring, dom.apLift, dom.apWind, dom.apFriction]
     .filter(Boolean)
     .forEach((el) => el.addEventListener("input", updateApLabels));
 
@@ -2442,14 +2580,14 @@ function bindEvents() {
       blockingPoses: state.blockingPoses,
       targetBlockingPoses: state.targetBlockingPoses,
       markers: state.markers,
-      source: state.solvedAnimation.source || "AutoPhysics V4.5 AeroPro",
+      source: state.solvedAnimation.source || "AutoPhysics V5 (Cascadeur + OpenSim)",
       customPhysics: overrides,
       fps: state.currentFps,
     });
     renderMoodPhysicsInfo(state.mood);
     syncPreviewUI();
     if (camera && controls) applyCameraPreset(camera, controls, state.cameraPreset, getCameraOptsForCurrentScene());
-    showToast(`Re-solved AeroPro physics (${state.currentFps} FPS)`);
+    showToast(`Re-solved V5 physics (${state.currentFps} FPS)`);
   });
 
   // Pose Studio Mode bindings

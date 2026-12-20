@@ -1,5 +1,5 @@
 /**
- * AnimAi AutoPhysics V4.5 (AeroPro) — Real-World Rigid-Body + Aerodynamics Solver
+ * AnimAi AutoPhysics V5 (Cascadeur + OpenSim) — Rigid-Body, Biomechanics & Aero Solver
  * -------------------------------------------------------------------------------
  * Fluid-mechanics-grade aerodynamics + rigid-body dynamics for R15 characters:
  * 1. Custom per-mood & user-tunable body weight (massKg) scaling segment masses,
@@ -40,6 +40,7 @@ import {
     R15_COLLISION_CAPSULES,
 } from "./collision-world.js";
 import { m3MulVec } from "./math3d.js";
+import { analyzePoseSequence } from "./pose-intent.js";
 
 export const STUD_TO_METER = 0.28;
 export const EARTH_GRAVITY_MS2 = 9.80665;
@@ -267,6 +268,11 @@ export const DEFAULT_PHYSICS_OPTIONS = {
     conserveAngularMomentum: true,
     headStabilization: 0.68,
     windVelocity: [0, 0, 0],       // Ambient crosswind / headwind in studs/s
+    frictionMu: 0.8,               // OpenSim Core static ground friction coefficient
+    dynamicFrictionMu: 0.4,        // OpenSim Core dynamic/sliding friction coefficient
+    muscleActivationTau: 0.01,     // OpenSim activation time constant (s)
+    muscleDeactivationTau: 0.04,   // OpenSim deactivation time constant (s)
+    poseIntentAware: true,         // Semantic understanding of sparse basic blocking poses
 };
 
 const DISTAL_AERO_PARTS = [
@@ -1098,7 +1104,13 @@ function finalizePhysicsReport(params) {
     let peakDynamicPressurePa = 0;
     let maxProjectedAreaM2 = 0;
     let peakAltitudeStuds = 0;
+    let peakJointTorqueNm = 0;
+    let peakFrictionUtil = 0;
+    let frictionSlipFrames = 0;
+    let activationSum = 0;
+    let activationCount = 0;
 
+    const frictionMu = clampNum(options.frictionMu ?? 0.8, 0.1, 2.0);
     const slideValues = [];
     const comTrajectory = [];
     const frames = [];
@@ -1236,6 +1248,30 @@ function finalizePhysicsReport(params) {
         }
 
         const footSlideRounded = round3(footSlide);
+        // OpenSim-inspired inverse-dynamics net torque proxy (lumbar/hip/knee lever arm * GRF + inertial spin)
+        const horizGrfN = Math.hypot(grfNVec[0], grfNVec[2]);
+        const vertGrfN = Math.max(0, grfNVec[1]);
+        const frictionUtil = f.grounded && vertGrfN > 15
+            ? clampNum(horizGrfN / Math.max(1e-3, frictionMu * vertGrfN), 0, 2.5)
+            : 0;
+        const frictionSlip = f.grounded && vertGrfN > 25 && frictionUtil > 1.0;
+        if (frictionUtil > peakFrictionUtil) peakFrictionUtil = frictionUtil;
+        if (frictionSlip) frictionSlipFrames++;
+
+        const comHeightM = Math.max(0.25, f.kin.com[1] * STUD_TO_METER);
+        const legLeverM = clampNum(comHeightM * 0.42, 0.18, 0.65);
+        const bodyAngSpeedRad = len3(omegaTorso);
+        const approxJointTorqueNm = f.grounded
+            ? clampNum(vertGrfN * 0.16 + horizGrfN * legLeverM + bodyAngSpeedRad * massKg * 0.14, 0, 950)
+            : clampNum(bodyAngSpeedRad * massKg * 0.22 + drag.magnitudeN * 0.35, 0, 650);
+        if (approxJointTorqueNm > peakJointTorqueNm) peakJointTorqueNm = approxJointTorqueNm;
+
+        const muscleAct = typeof f.muscleActivation === "number"
+            ? clampNum(f.muscleActivation, 0, 1)
+            : clampNum(approxJointTorqueNm / Math.max(120, weightNewtons * 0.68), 0.05, 1);
+        activationSum += muscleAct;
+        activationCount++;
+
         comTrajectory.push(f.kin.com);
         frames.push({
             time: f.time,
@@ -1251,6 +1287,10 @@ function finalizePhysicsReport(params) {
             magnusN: round2(lm.magnusMagN),
             dynamicPressurePa: round2(drag.dynamicPressurePa),
             areaM2: round3(areaM2),
+            jointTorqueNm: round2(approxJointTorqueNm),
+            muscleActivation: round3(muscleAct),
+            frictionUtil: round3(frictionUtil),
+            frictionSlip,
             zmp,
             supportPolygon: f.supportPolygon,
             inSupportPolygon,
@@ -1273,8 +1313,9 @@ function finalizePhysicsReport(params) {
         Math.sqrt((2 * massKg * gMs2) / Math.max(0.05, (options.airDensity ?? 1.225) * (options.dragCoefficient ?? 0.95) * Math.max(0.32, maxProjectedAreaM2 || 0.65)))
     );
 
+    const meanMuscleActivation = activationCount > 0 ? round3(activationSum / activationCount) : 0;
     return {
-        solver: "AnimAi-AutoPhysics-V4.5-AeroPro",
+        solver: "AnimAi-AutoPhysics-V5-Cascadeur-OpenSim",
         fps,
         bakeMode,
         groundY: 0,
@@ -1302,6 +1343,16 @@ function finalizePhysicsReport(params) {
             peakSpinRatio: round2(peakSpinRatio || 1.0),
             midAirFrames: midAirFrames ?? airborneFrames,
         },
+        biomechanics: {
+            peakJointTorqueNm: round2(peakJointTorqueNm),
+            meanMuscleActivation,
+            frictionMu,
+            peakFrictionUtil: round2(peakFrictionUtil),
+            frictionSlipFrames,
+            activationTauSec: options.muscleActivationTau ?? 0.01,
+            deactivationTauSec: options.muscleDeactivationTau ?? 0.04,
+        },
+        ...(params.poseIntent ? { poseIntent: params.poseIntent } : {}),
         frames,
         momentum: {
             peakLinearSpeed: round3(peakLinearSpeed),
@@ -1343,24 +1394,53 @@ function buildPoseMapAtTime(animation, t) {
     return map;
 }
 
-function analyzeBlockingContacts(rawAnim, massScale) {
-    return rawAnim.keyframes.map((kf) => {
-        const poses = buildPoseMapAtTime(rawAnim, kf.time);
-        const kin = computeR15Kinematics(poses, massScale);
+function analyzeBlockingContacts(rawAnim, massScale, poseIntentAware = true) {
+    const poseMaps = rawAnim.keyframes.map((kf) => buildPoseMapAtTime(rawAnim, kf.time));
+    const kins = poseMaps.map((p) => computeR15Kinematics(p, massScale));
+    const intentInput = rawAnim.keyframes.map((kf, idx) => ({
+        time: kf.time,
+        name: kf.name || `Pose ${idx + 1}`,
+        airborne: kf.airborne,
+        contacts: kf.contacts,
+        teleport: kf.teleport,
+        poses: R15_PART_NAMES.map((joint) => ({
+            joint,
+            position: poseMaps[idx][joint].position,
+            rotationDeg: quatToEulerDeg(poseMaps[idx][joint].quaternion),
+        })),
+    }));
+    const intentAnalysis = poseIntentAware
+        ? analyzePoseSequence(intentInput, { kinematics: kins })
+        : null;
+    const intentByIdx = new Map();
+    if (intentAnalysis) {
+        for (const pa of intentAnalysis.poses) intentByIdx.set(pa.index, pa);
+    }
+
+    const contactsInfo = rawAnim.keyframes.map((kf, idx) => {
+        const poses = poseMaps[idx];
+        const kin = kins[idx];
+        const pa = intentByIdx.get(idx) || null;
         const explicitlyAirborne = kf.airborne === true;
+        const explicitlyGrounded = kf.airborne === false;
         const anyExplicitFoot = kf.contacts?.LeftFoot !== undefined || kf.contacts?.RightFoot !== undefined;
         const bothFeetExplicitOff = kf.contacts?.LeftFoot === false && kf.contacts?.RightFoot === false;
         const hipLift = poses.LowerTorso.position[1];
         const leftFootAuto = !explicitlyAirborne && kin.leftFootMinY <= 0.28;
         const rightFootAuto = !explicitlyAirborne && kin.rightFootMinY <= 0.28;
-        const leftFootPinned = kf.contacts?.LeftFoot !== undefined ? kf.contacts.LeftFoot : leftFootAuto;
-        const rightFootPinned = kf.contacts?.RightFoot !== undefined ? kf.contacts.RightFoot : rightFootAuto;
-        const leftHandPinned = Boolean(kf.contacts?.LeftHand);
-        const rightHandPinned = Boolean(kf.contacts?.RightHand);
+        const leftFootPinned = kf.contacts?.LeftFoot !== undefined
+            ? kf.contacts.LeftFoot
+            : (pa ? pa.contacts.LeftFoot : leftFootAuto);
+        const rightFootPinned = kf.contacts?.RightFoot !== undefined
+            ? kf.contacts.RightFoot
+            : (pa ? pa.contacts.RightFoot : rightFootAuto);
+        const leftHandPinned = Boolean(kf.contacts?.LeftHand ?? pa?.contacts?.LeftHand);
+        const rightHandPinned = Boolean(kf.contacts?.RightHand ?? pa?.contacts?.RightHand);
         const airborne =
             explicitlyAirborne ||
             bothFeetExplicitOff ||
-            (!anyExplicitFoot && (
+            (!explicitlyGrounded && !anyExplicitFoot && (
+                Boolean(pa?.inferredAirborne) ||
                 (kin.leftFootMinY > 0.3 && kin.rightFootMinY > 0.3) ||
                 hipLift > 0.65
             ));
@@ -1374,8 +1454,13 @@ function analyzeBlockingContacts(rawAnim, massScale) {
             rightHandPinned,
             com: kin.com,
             lowerTorsoPos: poses.LowerTorso.position,
+            role: pa?.role || "neutral",
+            fulcrum: pa?.fulcrum || (airborne ? "None" : "BothFeet"),
+            weightBias: pa?.weightBias || 0,
         };
     });
+
+    return { contactsInfo, intentAnalysis };
 }
 
 export function analyzeAnimationPhysics(animation, fps = 30, optionsPartial) {
@@ -1428,7 +1513,7 @@ export function analyzeAnimationPhysics(animation, fps = 30, optionsPartial) {
 }
 
 /* ==========================================================================
-   Main AutoPhysics V4.5 AeroPro Solver Pipeline
+   Main AutoPhysics V5 (Cascadeur + OpenSim) Solver Pipeline
    ========================================================================== */
 
 export function solvePhysicsAnimation(params) {
@@ -1453,7 +1538,11 @@ export function solvePhysicsAnimation(params) {
         keyframes: params.blockingPoses,
     });
 
-    const contactsInfo = analyzeBlockingContacts(rawAnimation, massScale);
+    const { contactsInfo, intentAnalysis } = analyzeBlockingContacts(
+        rawAnimation,
+        massScale,
+        options.poseIntentAware !== false
+    );
     const frameCount = Math.max(3, Math.round(rawAnimation.duration * fps) + 1);
     const frameDt = rawAnimation.duration / (frameCount - 1);
 
@@ -1495,6 +1584,10 @@ export function solvePhysicsAnimation(params) {
             )
         );
         const touchingAtLanding = !intervalAirborne && kfA.airborne && !kfB.airborne && dtToB <= 0.065;
+        const tr = intentAnalysis?.transitions?.[kIdx] || null;
+        const smoothU = u * u * (3 - 2 * u);
+        const weightBias = (kfA.weightBias || 0) * (1 - smoothU) + (kfB.weightBias || 0) * smoothU;
+        const rockerEnv = Math.sin(u * Math.PI);
         targetFrames.push({
             time: Math.round(t * 10000) / 10000,
             poses,
@@ -1508,6 +1601,15 @@ export function solvePhysicsAnimation(params) {
             rightRawSole: kin.rightFootSoleCenter,
             aeroVel: [0, 0, 0],
             ballisticImpactVy: 0,
+            role: u < 0.5 ? kfA.role : kfB.role,
+            fulcrum: tr?.fulcrum || (intervalAirborne ? "None" : kfA.fulcrum),
+            transitionType: tr?.type || "shift",
+            weightBias,
+            anticipationGain: tr?.recommendedAnticipation ?? 1.0,
+            whipLeadGain: tr?.recommendedWhipLead ?? 1.0,
+            leftFootRockerDeg: tr ? tr.leftFootRockerDeg * rockerEnv : 0,
+            rightFootRockerDeg: tr ? tr.rightFootRockerDeg * rockerEnv : 0,
+            muscleActivation: 0.25,
         });
     }
 
@@ -1785,6 +1887,11 @@ export function solvePhysicsAnimation(params) {
     const aeroEnabled = (options.airDensity ?? 1.225) > 0.01 && (options.dragCoefficient ?? 0.95) > 0.01;
 
     const dynWin = Math.max(1, Math.round(fps * 0.025));
+    const actTau = Math.max(0.004, options.muscleActivationTau ?? 0.01);
+    const deactTau = Math.max(0.01, options.muscleDeactivationTau ?? 0.04);
+    const frictionMuDyn = clampNum(options.dynamicFrictionMu ?? 0.4, 0.1, 1.5);
+    const frictionMuStatic = clampNum(options.frictionMu ?? 0.8, 0.15, 2.0);
+    let muscleActivation = 0.25;
 
     const runDynamicsPass = (record) => {
         const out = [];
@@ -1793,6 +1900,7 @@ export function solvePhysicsAnimation(params) {
             if (curr.teleport) {
                 dynRootPos = [...curr.poses.LowerTorso.position];
                 dynRootVel = [0, 0, 0];
+                muscleActivation = 0.25;
                 for (const name of R15_PART_NAMES) {
                     dynQuat[name] = [...curr.poses[name].quaternion];
                     dynAngVel[name] = [0, 0, 0];
@@ -1846,25 +1954,51 @@ export function solvePhysicsAnimation(params) {
             const clampedRootAcc = len3(rawRootAcc) > 1e-4 ? scale3(rawRootAcc, accMagClamp / len3(rawRootAcc)) : [0, 0, 0];
             const localRootAcc = rotateVecByQuat(clampedRootAcc, conjQuat(curr.poses.LowerTorso.quaternion));
 
+            // OpenSim Core asymmetric first-order muscle activation dynamics (tau_act=10ms, tau_deact=40ms)
+            const speedExcite = clampNum(len3(estVel) / 16, 0, 0.55);
+            const accExcite = clampNum(accMagClamp / 45, 0, 0.6);
+            const roleExcite = curr.transitionType === "strike" || curr.transitionType === "takeoff" || curr.transitionType === "landing" ? 0.22 : 0;
+            const neuralExcite = clampNum(0.18 + speedExcite + accExcite + roleExcite, 0.12, 1.0);
+            const tauEff = neuralExcite >= muscleActivation ? actTau : deactTau;
+            const actAlpha = 1 - Math.exp(-frameDt / tauEff);
+            muscleActivation = clampNum(muscleActivation + (neuralExcite - muscleActivation) * actAlpha, 0.12, 1.0);
+            if (record) curr.muscleActivation = muscleActivation;
+            // Smooth muscle stiffness authority (keeps idle soft, explosive actions crisp without snaps)
+            const muscleDriveScale = 0.84 + 0.28 * muscleActivation;
+
             // Ground touchdown Coulomb friction brakes excess horizontal flight velocity on landing frame
             if (i > 0 && targetFrames[i - 1].airborne && !curr.airborne && !curr.teleport) {
-                dynRootVel[0] *= 0.35;
-                dynRootVel[2] *= 0.35;
+                const landBrake = clampNum(1 - frictionMuStatic * 0.78, 0.18, 0.75);
+                dynRootVel[0] *= landBrake;
+                dynRootVel[2] *= landBrake;
             }
+            const antMult = curr.anticipationGain ?? 1.0;
+            const whipMult = curr.whipLeadGain ?? 1.0;
+
             for (let s = 0; s < subSteps; s++) {
                 const alpha = (s + 1) / subSteps;
                 const tgtRoot = lerp3(curr.poses.LowerTorso.position, next.poses.LowerTorso.position, alpha);
                 const rootK = curr.airborne
                     ? 1850
-                    : options.secondaryStiffness * 1.48 * invMassSqrt;
+                    : options.secondaryStiffness * 1.48 * invMassSqrt * muscleDriveScale;
                 const rootC = curr.airborne
                     ? 2 * Math.sqrt(rootK) * 1.0
                     : Math.max(
                         options.secondaryDamping * 1.45,
-                        2 * Math.sqrt(Math.max(1, rootK)) * 0.76
+                        2 * Math.sqrt(Math.max(1, rootK)) * (0.76 + (1 - muscleActivation) * 0.08)
                     );
                 const rootAcc = sub3(scale3(sub3(tgtRoot, dynRootPos), rootK), scale3(dynRootVel, rootC));
                 dynRootVel = add3(dynRootVel, scale3(rootAcc, subDt));
+                // Dynamic Coulomb friction floor on extreme grounded lateral impulses
+                if (!curr.airborne && (curr.leftStrictPin || curr.rightStrictPin)) {
+                    const horizSpd = Math.hypot(dynRootVel[0], dynRootVel[2]);
+                    const slipCap = 20 + frictionMuDyn * 28;
+                    if (horizSpd > slipCap) {
+                        const sRatio = slipCap / horizSpd;
+                        dynRootVel[0] *= sRatio;
+                        dynRootVel[2] *= sRatio;
+                    }
+                }
                 const rSpeed = len3(dynRootVel);
                 if (rSpeed > 38) dynRootVel = scale3(dynRootVel, 38 / rSpeed);
                 dynRootPos = add3(dynRootPos, scale3(dynRootVel, subDt));
@@ -1874,19 +2008,20 @@ export function solvePhysicsAnimation(params) {
                     const spec = R15_HIERARCHY[name];
                     let tgtQ = slerpQuat(curr.poses[name].quaternion, next.poses[name].quaternion, alpha);
 
-                    // Grounded-only anticipation wind-up (using FPS-independent window)
+                    // Grounded-only intent-aware anticipation wind-up (FPS-independent window)
                     if (!curr.airborne && options.anticipationAmount > 0.01 && i > 0 && i < targetFrames.length - 1) {
                         const lookAhead = angularErrorVector(pA.poses[name].quaternion, pB.poses[name].quaternion);
-                        const antScale = -options.anticipationAmount * 0.045 * spec.inertiaFactor * Math.sqrt(massScale);
+                        const antScale = -options.anticipationAmount * antMult * 0.045 * spec.inertiaFactor * Math.sqrt(massScale);
                         if (len3(lookAhead) > 0.12) tgtQ = applyAngularVelocity(tgtQ, scale3(lookAhead, antScale), 1);
                     }
 
-                    // Parent-to-child inertial kinematic whip: τ_inert ∝ -(comLocal × a_parent)
+                    // Cascadeur proximal-to-distal kinematic chain whip: τ_inert ∝ -(comLocal × a_parent)
                     if (accMagClamp > 2.5 && (name === "UpperTorso" || name === "Head" || name.includes("Arm") || name.includes("Hand"))) {
                         const comDir = len3(spec.comLocal) > 0.02 ? spec.comLocal : [0, 0.4, 0];
                         const whipVec = cross3(comDir, localRootAcc);
-                        const whipGain = (name === "Head" ? 0.0042 : name === "UpperTorso" ? 0.0036 : 0.0052) * spec.inertiaFactor * Math.sqrt(massScale);
-                        const whipAngle = clampNum(len3(whipVec) * whipGain, 0, 0.16);
+                        const chainBias = name.includes("Hand") ? 1.25 : name.includes("LowerArm") ? 1.12 : 1.0;
+                        const whipGain = (name === "Head" ? 0.0042 : name === "UpperTorso" ? 0.0036 : 0.0052) * chainBias * whipMult * spec.inertiaFactor * Math.sqrt(massScale);
+                        const whipAngle = clampNum(len3(whipVec) * whipGain, 0, 0.19);
                         if (whipAngle > 0.004) {
                             tgtQ = applyAngularVelocity(tgtQ, scale3(norm3(whipVec), -whipAngle), 1);
                         }
@@ -1905,7 +2040,7 @@ export function solvePhysicsAnimation(params) {
                     }
 
                     const err = angularErrorVector(dynQuat[name], tgtQ);
-                    const k = (options.secondaryStiffness * spec.stiffnessScale * invMassSqrt) / spec.inertiaFactor;
+                    const k = (options.secondaryStiffness * muscleDriveScale * spec.stiffnessScale * invMassSqrt) / spec.inertiaFactor;
                     const c = Math.max(
                         options.secondaryDamping * spec.dampingScale * Math.sqrt(massScale),
                         2 * Math.sqrt(Math.max(1, k)) * 0.62
@@ -2268,6 +2403,27 @@ export function solvePhysicsAnimation(params) {
             applyVestibularHeadStabilization(poses, options.headStabilization, meta.airborne, massScale);
         }
 
+        // Semantic Pose-Intent: gentle single-leg stance weight transfer & heel-toe ankle rocker
+        if (options.poseIntentAware !== false && !meta.airborne && !meta.teleport) {
+            const wBias = meta.weightBias || 0;
+            if (Math.abs(wBias) > 0.6 && (meta.leftStrictPin !== meta.rightStrictPin)) {
+                const shiftX = clampNum(wBias * 0.14 * options.balanceStrength, -0.16, 0.16);
+                poses.LowerTorso.position[0] += shiftX;
+            }
+            if (meta.transitionType === "stride" || meta.transitionType === "takeoff" || meta.transitionType === "landing") {
+                const rL = clampNum(meta.leftFootRockerDeg || 0, -16, 12);
+                const rR = clampNum(meta.rightFootRockerDeg || 0, -16, 12);
+                if (!meta.leftStrictPin && Math.abs(rL) > 1.2) {
+                    const lf = quatToEulerDeg(poses.LeftFoot.quaternion);
+                    poses.LeftFoot.quaternion = eulerDegToQuat([clampNum(lf[0] + rL * 0.35, -35, 30), lf[1], lf[2]], "XYZ");
+                }
+                if (!meta.rightStrictPin && Math.abs(rR) > 1.2) {
+                    const rf = quatToEulerDeg(poses.RightFoot.quaternion);
+                    poses.RightFoot.quaternion = eulerDegToQuat([clampNum(rf[0] + rR * 0.35, -35, 30), rf[1], rf[2]], "XYZ");
+                }
+            }
+        }
+
         const finalKin = computeR15Kinematics(poses, massScale);
         const leftF = !meta.airborne && finalKin.leftFootMinY <= 0.18;
         const rightF = !meta.airborne && finalKin.rightFootMinY <= 0.18;
@@ -2286,12 +2442,24 @@ export function solvePhysicsAnimation(params) {
             supportPolygon: hullPts.length >= 3 ? convexHullXZ(hullPts) : hullPts,
             grounded,
             teleport: Boolean(meta.teleport),
+            muscleActivation: meta.muscleActivation ?? 0.25,
             contacts: { LeftFoot: leftF, RightFoot: rightF, LeftHand: leftH, RightHand: rightH },
             footPinErr: grounded ? framePinErr : 0,
         });
     }
 
     const comBalanceCorrectionAvgDeg = balanceSamples > 0 ? Math.round((balanceDegSum / balanceSamples) * 10) / 10 : 0;
+    const poseIntentReport = intentAnalysis
+        ? {
+            phaseSequence: intentAnalysis.phaseSequence,
+            summary: intentAnalysis.summary,
+            hasImplicitJump: intentAnalysis.hasImplicitJump,
+            hasGait: intentAnalysis.hasGait,
+            hasCombat: intentAnalysis.hasCombat,
+            hasSingleLegBalance: intentAnalysis.hasSingleLegBalance,
+            fulcrumCount: intentAnalysis.fulcrumCount,
+        }
+        : null;
     const physicsReport = finalizePhysicsReport({
         fps,
         bakeMode,
@@ -2302,6 +2470,7 @@ export function solvePhysicsAnimation(params) {
         comBalanceCorrectionAvgDeg,
         peakSpinRatio,
         midAirFrames,
+        poseIntent: poseIntentReport,
     });
 
     const solvedKeyframes = integratedPoses.map((poses, idx) => ({
@@ -2331,7 +2500,7 @@ export function solvePhysicsAnimation(params) {
         duration: rawAnimation.duration,
         loop: rawAnimation.loop,
         priority: rawAnimation.priority,
-        source: "AnimAi AutoPhysics V4.5 (AeroPro)",
+        source: "AnimAi AutoPhysics V5 (Cascadeur + OpenSim)",
         updatedAt: new Date().toISOString(),
         keyframes: solvedKeyframes,
     };
@@ -2816,7 +2985,7 @@ export function solveTwoCharacterPhysicsAnimation(params) {
     const buildOutputAnim = (baseAnim, posesList, frameMeta, recList) => {
         const dense = {
             ...baseAnim,
-            source: "AnimAi AutoPhysics V4.5 (Coupled AeroPro)",
+            source: "AnimAi AutoPhysics V5 (Coupled Cascadeur + OpenSim)",
             updatedAt: new Date().toISOString(),
             keyframes: posesList.map((poses, idx) => ({
                 time: frameMeta[idx].time,

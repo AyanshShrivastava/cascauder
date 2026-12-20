@@ -292,7 +292,7 @@
           <div class="compose-hero">
             <h1 class="compose-greeting">What would you like to make today?</h1>
             <p class="compose-subtitle">
-              Describe your full animation in plain language. Gemini drafts the key character poses, and the Cascauder physics solver calculates balance, gravity, and natural follow-through automatically.
+              Describe your animation in plain language — or press <strong>Auto</strong> to let AI choose mood, FPS, duration, and Cascadeur/OpenSim physics automatically.
             </p>
           </div>
 
@@ -366,6 +366,20 @@
 
               <div class="composer-actions">
                 <button
+                  id="btn-auto"
+                  class="btn-auto"
+                  type="button"
+                  aria-pressed="false"
+                  title="Let AI automatically choose mood, FPS, duration, loop, and physics from your prompt"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+                    <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
+                  </svg>
+                  <span id="auto-label">Auto</span>
+                </button>
+
+                <button
                   id="btn-speak"
                   class="btn-mic"
                   type="button"
@@ -400,9 +414,9 @@
           <div id="compose-status" class="inline-notice hidden" role="status" aria-live="polite"></div>
 
           <div class="pipeline-caption">
-            <span>Gemini + pose tools draft &amp; validate key poses</span>
+            <span>Auto directs mood, FPS, duration &amp; pose intent</span>
             <span aria-hidden="true">→</span>
-            <span>AutoPhysics V4.5 solves weight, lift, Magnus, drag &amp; IK up to 240 FPS</span>
+            <span>AutoPhysics V5 solves muscle activation, friction cone, torques, aero &amp; IK</span>
             <span aria-hidden="true">→</span>
             <span>Preview in Three.js &amp; export .fbx</span>
           </div>
@@ -557,6 +571,10 @@
                 <span>Airborne</span>
                 <strong id="stat-air">—</strong>
               </div>
+              <div class="phys-metric">
+                <span>Peak torque</span>
+                <strong id="stat-torque">—</strong>
+              </div>
             </div>
 
             <!-- Collapsible Real-Time AutoPhysics V4 Tuning Drawer -->
@@ -631,6 +649,13 @@
                     <strong id="ap-wind-val" class="tabular">0 st/s</strong>
                   </span>
                   <input id="ap-wind" type="range" min="-25" max="25" step="1" value="0" />
+                </label>
+                <label class="ap-control">
+                  <span class="ap-label-row">
+                    <span>Ground friction (μ)</span>
+                    <strong id="ap-friction-val" class="tabular">0.80</strong>
+                  </span>
+                  <input id="ap-friction" type="range" min="0.2" max="1.4" step="0.05" value="0.80" />
                 </label>
               </div>
               <div class="ap-footer">

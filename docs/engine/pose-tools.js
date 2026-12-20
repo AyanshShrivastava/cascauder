@@ -24,6 +24,7 @@ import {
     solveAeroArc,
     STUD_TO_METER,
 } from "./physics-solver.js";
+import { analyzePoseSequence, enhanceBlockingPosesForPhysics } from "./pose-intent.js";
 
 const BASE_R15_MASS = Object.values(R15_HIERARCHY).reduce((s, x) => s + (x.mass || 0), 0);
 
@@ -385,11 +386,13 @@ export function executeValidateR15Poses(args, duration = 1.2, physicsOpts = {}) 
                 poseIssues.push(`RightFoot marked grounded but hovers at y=${kin.rightFootMinY.toFixed(2)} studs.`);
                 score -= 6;
             }
-            // Balance check relative to feet center
+            // Balance check relative to feet center (relaxed when hands are planted on ground)
             const feetX = 0.5 * (kin.leftFootSoleCenter[0] + kin.rightFootSoleCenter[0]);
             const feetZ = 0.5 * (kin.leftFootSoleCenter[2] + kin.rightFootSoleCenter[2]);
             const leanDist = Math.hypot(kin.com[0] - feetX, kin.com[2] - feetZ);
-            if (leanDist > 1.05) {
+            const hasHandSupport = Boolean(kf.contacts?.LeftHand || kf.contacts?.RightHand);
+            const maxLean = hasHandSupport ? 1.55 : 1.05;
+            if (leanDist > maxLean) {
                 poseIssues.push(`CoM leans ${leanDist.toFixed(2)} studs past stance center — shift hips closer over feet for natural balance.`);
                 score -= 5;
             }
@@ -441,11 +444,24 @@ export function executeValidateR15Poses(args, duration = 1.2, physicsOpts = {}) 
         score -= 5;
     }
 
+    const poseIntent = analyzePoseSequence(kfs, {
+        computeKinematics: (kf) => computeR15Kinematics(buildPoseMapFromBlocking(kf), massScale),
+    });
+
     return {
         score: clamp(Math.round(score), 0, 100),
         valid: issues.length === 0,
         poseCount: kfs.length,
         poseReports,
+        poseIntent: {
+            phaseSequence: poseIntent.phaseSequence,
+            summary: poseIntent.summary,
+            hasImplicitJump: poseIntent.hasImplicitJump,
+            hasGait: poseIntent.hasGait,
+            hasCombat: poseIntent.hasCombat,
+            hasSingleLegBalance: poseIntent.hasSingleLegBalance,
+            hasHandSupport: poseIntent.hasHandSupport,
+        },
         issues,
         recommendation: issues.length === 0
             ? "Poses look biomechanically clean! Return the final JSON now."
@@ -518,6 +534,16 @@ export function repairBlockingPoses(blockingPoses, physicsOpts = {}) {
         return { ...kf, poses: nextPoses };
     });
 
-    const validation = executeValidateR15Poses({ blockingPoses: repaired }, repaired[repaired.length - 1]?.time || 1.2, physicsOpts);
-    return { poses: repaired, fixes, score: validation.score, issues: validation.issues };
+    const enriched = enhanceBlockingPosesForPhysics(repaired, {
+        computeKinematics: (kf) => computeR15Kinematics(buildPoseMapFromBlocking(kf), massScale),
+    });
+    const finalPoses = enriched.poses;
+    const validation = executeValidateR15Poses({ blockingPoses: finalPoses }, finalPoses[finalPoses.length - 1]?.time || 1.2, physicsOpts);
+    return {
+        poses: finalPoses,
+        fixes,
+        score: validation.score,
+        issues: validation.issues,
+        poseIntent: validation.poseIntent,
+    };
 }

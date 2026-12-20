@@ -77,23 +77,165 @@ interface PoseToolsModule {
     args: Record<string, unknown>,
     ctx?: { duration?: number; physicsOptions?: Record<string, unknown> }
   ) => unknown;
+  repairBlockingPoses: (
+    blockingPoses: Array<Record<string, unknown>>,
+    physicsOpts?: Record<string, unknown>
+  ) => {
+    poses: Array<Record<string, unknown>>;
+    fixes: number;
+    score: number;
+    issues: string[];
+    poseIntent?: unknown;
+  };
 }
 
-let cachedPoseTools: PoseToolsModule | null = null;
+interface PoseLibraryModule {
+  POSE_PRESET_NAMES: string[];
+  ARM_SUBPOSES: Record<string, unknown>;
+  LEG_SUBPOSES: Record<string, unknown>;
+  compileChoreographyToBlockingPoses: (
+    beats: Array<Record<string, unknown>>,
+    duration: number,
+    physicsOpts?: Record<string, unknown>
+  ) => Array<Record<string, unknown>>;
+}
 
-async function loadPoseTools(): Promise<PoseToolsModule> {
-  if (cachedPoseTools) return cachedPoseTools;
-  const poseToolsPath = resolve(
-    resolveProjectRoot(),
-    "docs",
-    "engine",
-    "pose-tools.js"
-  );
-  const mod = (await import(
-    pathToFileURL(poseToolsPath).href
-  )) as PoseToolsModule;
-  cachedPoseTools = mod;
-  return mod;
+interface PromptCriticModule {
+  auditAndPolishPosesForPrompt: (
+    blockingPoses: Array<Record<string, unknown>>,
+    prompt: string,
+    duration: number,
+    physicsOpts?: Record<string, unknown>
+  ) => {
+    poses: Array<Record<string, unknown>>;
+    auditNotes: string[];
+    correctionsApplied: number;
+    windows: Array<{ start: number; end: number; text: string }>;
+  };
+}
+
+interface LoadedEngineModules {
+  poseTools: PoseToolsModule;
+  poseLibrary: PoseLibraryModule;
+  promptCritic: PromptCriticModule;
+}
+
+let cachedEngine: LoadedEngineModules | null = null;
+
+async function loadEngineModules(): Promise<LoadedEngineModules> {
+  if (cachedEngine) return cachedEngine;
+  const engineDir = resolve(resolveProjectRoot(), "docs", "engine");
+  const [poseTools, poseLibrary, promptCritic] = await Promise.all([
+    import(pathToFileURL(resolve(engineDir, "pose-tools.js")).href) as Promise<PoseToolsModule>,
+    import(pathToFileURL(resolve(engineDir, "pose-library.js")).href) as Promise<PoseLibraryModule>,
+    import(pathToFileURL(resolve(engineDir, "prompt-critic.js")).href) as Promise<PromptCriticModule>,
+  ]);
+  cachedEngine = { poseTools, poseLibrary, promptCritic };
+  return cachedEngine;
+}
+
+function stripJsonFences(raw: string): string {
+  return String(raw || "")
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+}
+
+function buildChoreographySchema(
+  presetNames: string[],
+  armNames: string[],
+  legNames: string[]
+): JsonSchemaNode {
+  const beatItem: JsonSchemaNode = {
+    type: "object",
+    properties: {
+      time: { type: "number" },
+      name: { type: "string" },
+      preset: { type: "string", enum: presetNames },
+      armPose: { type: "string", enum: ["keep", ...armNames] },
+      legPose: { type: "string", enum: ["keep", ...legNames] },
+      stanceWidth: { type: "string", enum: ["narrow", "normal", "wide"] },
+      airborne: { type: "boolean" },
+      hipY: { type: "number" },
+      facingDeg: { type: "number" },
+      torsoLeanDeg: { type: "number" },
+      torsoTwistDeg: { type: "number" },
+      mirror: { type: "boolean" },
+      intensity: { type: "number" },
+      teleport: { type: "boolean" },
+      offsetXZ: { type: "array", items: { type: "number" } },
+    },
+    required: ["time", "name", "preset", "airborne"],
+  };
+
+  return {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      loop: { type: "boolean" },
+      beats: { type: "array", items: beatItem },
+      targetBeats: { type: "array", items: beatItem },
+      markers: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            time: { type: "number" },
+            name: { type: "string" },
+            character: { type: "string", enum: ["primary", "target"] },
+            prop: { type: "string" },
+            hand: { type: "string", enum: ["RightHand", "LeftHand"] },
+            effect: {
+              type: "string",
+              enum: ["summon", "teleport", "impact", "launch", "none"],
+            },
+          },
+          required: ["time", "name", "character", "effect"],
+        },
+      },
+    },
+    required: ["name", "loop", "beats"],
+  };
+}
+
+function buildChoreographySystemPrompt(
+  presetNames: string[],
+  armNames: string[],
+  legNames: string[]
+): string {
+  return [
+    "You are an elite fighting-game & cinematic Roblox R15 animation choreographer.",
+    "Instead of guessing raw 3D Euler joint angles, you author a crisp, readable semantic beat sheet (`beats`).",
+    "Our deterministic AutoPhysics V5 kinematic compiler converts each beat into exact, anatomically grounded 100/100 R15 blocking poses with FK floor seating.",
+    "",
+    "AVAILABLE `preset` VALUES (pick the exact archetype that best matches each phase's silhouette):",
+    presetNames.join(", "),
+    "",
+    "OPTIONAL `armPose` OVERRIDES: keep, " + armNames.join(", "),
+    "OPTIONAL `legPose` OVERRIDES: keep, " + legNames.join(", "),
+    "OPTIONAL `stanceWidth`: narrow, normal, wide (use `wide` for wide-legged landings and heavy ground slams).",
+    "",
+    "STRICT CHOREOGRAPHY & TIMING RULES:",
+    "1. DECOMPOSE EVERY TIME WINDOW: Break the prompt into 6 to 10 beats covering 0.0s to target duration with zero skipped phrases.",
+    "2. GROUNDED ANTICIPATION & LANDINGS MUST STAY GROUNDED: Always set `airborne: false` during crouches, coils, wind-ups, ground slams, landing shock absorption, and final recovery stances. Never float early!",
+    "   - Wait until AFTER the takeoff timestamp (e.g., after 0.5s) before setting `airborne: true`.",
+    "   - Set `hipY` explicitly on aerial beats: launch/takeoff ~1.5–1.9, high-flying apex ~2.8–3.5, descending plummet ~1.7–2.3.",
+    "   - Omit `hipY` (or keep it negative like -0.22 to -0.92) on grounded beats so FK seats both feet cleanly at y=0.",
+    "3. EXPRESSIVE ACTION ARCS:",
+    "   - For spinning/twisting moves, progress `facingDeg` or `torsoTwistDeg` clearly across takeoff -> apex (e.g., takeoff `facingDeg: 25`, apex `facingDeg: 145, torsoTwistDeg: 45`).",
+    "   - For overhead/clasped-fist moves in mid-air, use `preset: \"airborne_overhead_clasp\"` or `armPose: \"overhead_clasped\"` at apex and dive.",
+    "   - For ground fist slams, use `preset: \"ground_fist_slam_wide\"`, `stanceWidth: \"wide\"`, `airborne: false`.",
+    "   - Finish cleanly on a grounded stance matching the prompt (e.g., `ready_fighting_stance` or `neutral`) at the exact end duration.",
+    "4. TWO-CHARACTER PROMPTS: If a second character/opponent/target/enemy is mentioned, ALSO include `targetBeats` on the exact same timeline! Place primary at `offsetXZ: [0, 1.8], facingDeg: 0` and target at `offsetXZ: [0, -2.2], facingDeg: 180`. On teleport-behind beats, set `teleport: true` and place primary right behind target.",
+    "5. MARKERS: Include `markers` whenever the prompt mentions summoning a weapon/prop (earth_dagger, dagger, sword, blade, spear, hammer, staff), teleporting, launching, or heavy impact.",
+    "",
+    "COMPACT EXAMPLE (demonstrating timing discipline & expressive silhouettes for a 2.4s jump-kick slam):",
+    '{"name":"Jump_Kick_Slam_Example","loop":false,"beats":[{"time":0.0,"name":"Ready_Guard","preset":"ready_fighting_stance","airborne":false},{"time":0.45,"name":"Coil_Crouch","preset":"deep_crouch_coil","armPose":"pulled_back","airborne":false},{"time":0.75,"name":"Launch_Up","preset":"launch_leap","airborne":true,"hipY":1.8,"facingDeg":20},{"time":1.05,"name":"Spin_Kick_Apex","preset":"aerial_side_kick","airborne":true,"hipY":3.0,"facingDeg":110,"torsoTwistDeg":40},{"time":1.45,"name":"Overhead_Dive","preset":"airborne_dive_plummet","armPose":"overhead_clasped","airborne":true,"hipY":2.05,"facingDeg":0},{"time":1.8,"name":"Ground_Slam","preset":"ground_fist_slam_wide","stanceWidth":"wide","airborne":false},{"time":2.4,"name":"Recover_Guard","preset":"ready_fighting_stance","airborne":false}],"markers":[{"time":1.8,"name":"Ground_Impact","character":"primary","effect":"impact"}]}',
+    "",
+    "Respond ONLY with valid JSON matching the schema.",
+  ].join("\n");
 }
 
 const DraftPosesSchema = z.object({
@@ -110,9 +252,72 @@ const DraftPosesSchema = z.object({
   stream: z.boolean().optional(),
 });
 
+const AutoDirectSchema = z.object({
+  prompt: z.string().trim().min(1, "Please describe the animation first.").max(4000),
+  model: z.string().trim().max(128).optional(),
+});
+
+const AUTO_DIRECT_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    mood: {
+      type: "string",
+      enum: ["general", "fighting", "soft", "energetic", "stealth", "cinematic"],
+    },
+    duration: { type: "number" },
+    fps: { type: "integer" },
+    loop: { type: "boolean" },
+    reasoning: { type: "string" },
+    physics: {
+      type: "object",
+      properties: {
+        massKg: { type: "number" },
+        gravity: { type: "number" },
+        dragCoefficient: { type: "number" },
+        liftCoefficient: { type: "number" },
+        magnusScale: { type: "number" },
+        aerialControl: { type: "number" },
+        balanceStrength: { type: "number" },
+        secondaryStiffness: { type: "number" },
+        secondaryDamping: { type: "number" },
+        anticipationAmount: { type: "number" },
+        landingCushion: { type: "number" },
+        footLockStrength: { type: "number" },
+        headStabilization: { type: "number" },
+        frictionMu: { type: "number" },
+        conserveAngularMomentum: { type: "boolean" },
+      },
+      required: [
+        "massKg",
+        "gravity",
+        "dragCoefficient",
+        "liftCoefficient",
+        "magnusScale",
+        "aerialControl",
+        "balanceStrength",
+        "secondaryStiffness",
+        "secondaryDamping",
+        "anticipationAmount",
+        "landingCushion",
+        "footLockStrength",
+        "headStabilization",
+        "frictionMu",
+        "conserveAngularMomentum",
+      ],
+    },
+  },
+  required: ["mood", "duration", "fps", "loop", "reasoning", "physics"],
+};
+
+function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, n));
+}
+
 function buildSystemPrompt(): string {
   return [
-    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V4.5 (AeroPro) solver (real character mass, anisotropic drag, airfoil lift, Magnus spin, 3-axis angular momentum L=I·ω, anatomical joint clamping, grounded counter-twist, and Foot Pin IK).",
+    "You are a senior Roblox R15 animation director preparing sparse blocking poses for the AnimAi AutoPhysics V5 (Cascadeur + OpenSim) solver (real character mass, OpenSim asymmetric muscle activation dynamics, static/dynamic ground friction cone, inverse-dynamics torque limits, anisotropic drag, airfoil lift, Magnus spin, 3-axis angular momentum L=I·ω, semantic pose-intent detection, grounded counter-twist, and Foot Pin IK).",
     "You have pose engineering tools available:",
     "- Call `get_pose_archetype_guide` when authoring jumps, backflips, flying kicks, parkour vaults, sword combos, or sprints for clean anatomical angles.",
     "- Call `compute_aerial_arc` to verify realistic drag-shifted jump apex and hang time.",
@@ -237,6 +442,117 @@ export function createGeminiRouter(): Router {
     }
   });
 
+  router.post("/api/gemini/auto-direct", async (req: Request, res: Response) => {
+    const parsedBody = AutoDirectSchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsedBody.error.issues[0]?.message || "Invalid request payload.",
+      });
+      return;
+    }
+
+    const { prompt } = parsedBody.data;
+    const requestedModel = (parsedBody.data.model || DEFAULT_MODEL).trim();
+    const model = isAllowedModelId(requestedModel) ? requestedModel : DEFAULT_MODEL;
+
+    try {
+      const ai = getGeminiClient();
+      const sysPrompt = [
+        "You are an animation director and biomechanics engineer configuring AnimAi AutoPhysics V5 (Cascadeur + OpenSim) parameters from a user's animation prompt.",
+        "Choose the best mood, duration (seconds, 0.4–10.0), target bake FPS (pick 30, 60, 120, or 240 — use 120 or 240 for fast combat/flips/impacts, 60 for general/athletic/stealth, 30 for slow calm loops), loop (true only for repeatable walk/run/idle/dance cycles), and realistic physics tuning.",
+        "Guidelines:",
+        "- massKg (35–140): heavy warrior/mech 90–130, agile ninja/acrobat 55–68, standard human 70–78.",
+        "- gravity (10–60 studs/s²): Earth ~35, snappy combat 40–48, floaty/cinematic/slow-mo 20–28.",
+        "- dragCoefficient (0–1.8), liftCoefficient (0–0.85), magnusScale (0–1.0): tune for flips/glides/cloaks.",
+        "- aerialControl (0–1.0): acrobatic/martial artists 0.72–0.92; heavy/casual 0.35–0.65.",
+        "- balanceStrength (0–1.0), footLockStrength (0–1.0), headStabilization (0–1.0).",
+        "- secondaryStiffness (80–320), secondaryDamping (10–34): crisp fighting high stiffness, soft floaty low stiffness, stealth high damping.",
+        "- anticipationAmount (0–0.75), landingCushion (0–1.25).",
+        "- frictionMu (0.2–1.4): icy/sliding 0.25–0.45, normal shoes 0.75–0.9, gripping sneakers/combat boots 0.9–1.2.",
+        "- conserveAngularMomentum: true for flips, spins, jumps, combat.",
+        "Keep reasoning to one short, plain sentence.",
+      ].join("\n");
+
+      const interaction = (await ai.interactions.create({
+        model,
+        system_instruction: sysPrompt,
+        input: `Prompt: "${prompt}"`,
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: AUTO_DIRECT_RESPONSE_SCHEMA,
+        },
+      } as Parameters<typeof ai.interactions.create>[0])) as unknown as {
+        output_text?: string;
+        steps?: Array<{
+          type?: string;
+          content?: Array<{ type?: string; text?: string }>;
+        }>;
+      };
+
+      const rawText = extractTextFromInteraction(interaction);
+      if (!rawText) {
+        res.status(502).json({ ok: false, error: "Empty response from Gemini." });
+        return;
+      }
+
+      const stripped = rawText
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/, "");
+      const parsed = JSON.parse(stripped) as Record<string, unknown>;
+      const validMoods = new Set([
+        "general",
+        "fighting",
+        "soft",
+        "energetic",
+        "stealth",
+        "cinematic",
+      ]);
+      const mood = validMoods.has(String(parsed.mood)) ? String(parsed.mood) : "general";
+      const duration = Math.round(clampNum(parsed.duration, 0.4, 10.0, 1.5) * 20) / 20;
+      const rawFps = Math.round(clampNum(parsed.fps, 24, 240, 60));
+      const fps = [30, 60, 120, 240].reduce((best, cand) =>
+        Math.abs(cand - rawFps) < Math.abs(best - rawFps) ? cand : best
+      , 60);
+      const pRaw = (parsed.physics && typeof parsed.physics === "object"
+        ? parsed.physics
+        : {}) as Record<string, unknown>;
+
+      const config = {
+        mood,
+        duration,
+        fps,
+        loop: Boolean(parsed.loop),
+        reasoning: typeof parsed.reasoning === "string" ? parsed.reasoning.trim().slice(0, 220) : "",
+        physics: {
+          massKg: Math.round(clampNum(pRaw.massKg, 35, 140, 72)),
+          gravity: Math.round(clampNum(pRaw.gravity, 10, 60, 35)),
+          dragCoefficient: Math.round(clampNum(pRaw.dragCoefficient, 0, 1.8, 0.95) * 20) / 20,
+          liftCoefficient: Math.round(clampNum(pRaw.liftCoefficient, 0, 0.85, 0.34) * 50) / 50,
+          magnusScale: Math.round(clampNum(pRaw.magnusScale, 0, 1, 0.42) * 50) / 50,
+          aerialControl: Math.round(clampNum(pRaw.aerialControl, 0, 1, 0.6) * 100) / 100,
+          balanceStrength: Math.round(clampNum(pRaw.balanceStrength, 0, 1, 0.78) * 100) / 100,
+          secondaryStiffness: Math.round(clampNum(pRaw.secondaryStiffness, 80, 320, 190) / 10) * 10,
+          secondaryDamping: Math.round(clampNum(pRaw.secondaryDamping, 10, 34, 17)),
+          anticipationAmount: Math.round(clampNum(pRaw.anticipationAmount, 0, 0.75, 0.28) * 100) / 100,
+          landingCushion: Math.round(clampNum(pRaw.landingCushion, 0, 1.2, 0.78) * 100) / 100,
+          footLockStrength: Math.round(clampNum(pRaw.footLockStrength, 0, 1, 0.96) * 100) / 100,
+          headStabilization: Math.round(clampNum(pRaw.headStabilization, 0, 1, 0.7) * 100) / 100,
+          frictionMu: Math.round(clampNum(pRaw.frictionMu, 0.2, 1.4, 0.8) * 20) / 20,
+          conserveAngularMomentum: pRaw.conserveAngularMomentum !== false,
+        },
+      };
+
+      res.json({ ok: true, model, config });
+    } catch (err) {
+      const { status, message } = extractUpstreamError(err);
+      res.status(status).json({ ok: false, error: message });
+    }
+  });
+
   router.post("/api/gemini/draft-poses", async (req: Request, res: Response) => {
     const parsedBody = DraftPosesSchema.safeParse(req.body ?? {});
     if (!parsedBody.success) {
@@ -280,142 +596,286 @@ export function createGeminiRouter(): Router {
 
     try {
       const ai = getGeminiClient();
-      const poseTools = await loadPoseTools();
-      const declarations =
-        poseTools.GEMINI_POSE_TOOLS?.[0]?.functionDeclarations ?? [];
-      const interactionTools = declarations.map((fn) => ({
-        type: "function" as const,
-        name: fn.name,
-        description: fn.description,
-        parameters: lowercaseSchemaTypes(fn.parameters) as Record<
-          string,
-          unknown
-        >,
-      }));
-
-      const sysPrompt = buildSystemPrompt();
-      const userParts = [
-        `Animation description: "${prompt}"`,
-        `Mood & feel: ${moodLabel}${moodHint ? ` (${moodHint})` : ""}`,
-        `Target duration: ${duration} seconds`,
-        existingPoses
-          ? `Refine these existing primary character blocking poses according to the feedback:\n${JSON.stringify(existingPoses)}`
-          : "",
-        existingTargetPoses
-          ? `Also keep and refine this second character (target) blocking pose track:\n${JSON.stringify(existingTargetPoses)}`
-          : "",
-        existingMarkers
-          ? `Also keep and refine these existing animation markers:\n${JSON.stringify(existingMarkers)}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
+      const { poseTools, poseLibrary, promptCritic } = await loadEngineModules();
       const isLegacyGemma = /^gemma-3/i.test(model);
-      let useTools = !isLegacyGemma && interactionTools.length > 0;
+      const isRefinement = Boolean(existingPoses);
       const toolCallsUsed: string[] = [];
-
-      // Keep full stateless turn history (store: false) so thought signatures & tool steps stay intact
-      const historySteps: Array<Record<string, unknown>> = [
-        {
-          type: "user_input",
-          content: [
-            {
-              type: "text",
-              text: isLegacyGemma ? `${sysPrompt}\n\n${userParts}` : userParts,
-            },
-          ],
-        },
-      ];
 
       type InteractionLike = {
         output_text?: string;
         steps?: Array<Record<string, unknown>>;
       };
 
-      const callInteraction = async (
-        withTools: boolean
-      ): Promise<InteractionLike> => {
-        const inputPayload =
-          historySteps.length === 1
-            ? ((historySteps[0].content as Array<{ text: string }>)[0].text)
-            : historySteps;
+      const compileAndAuditDraft = (parsed: Record<string, unknown>): Record<string, unknown> => {
+        const name =
+          typeof parsed.name === "string" && parsed.name.trim()
+            ? parsed.name.trim().slice(0, 64)
+            : "AI_Animation";
+        const loop = Boolean(parsed.loop);
+        const markers = Array.isArray(parsed.markers) ? parsed.markers : [];
+        const pOpts = (physicsOptions || {}) as Record<string, unknown>;
 
-        const params: Record<string, unknown> = {
-          model,
-          input: inputPayload,
-          store: false,
-        };
-        if (!isLegacyGemma) {
-          params.system_instruction = sysPrompt;
-          if (withTools) {
-            params.tools = interactionTools;
-          } else {
-            params.response_format = {
-              type: "text",
-              mime_type: "application/json",
-            };
+        let blockingPoses: Array<Record<string, unknown>> = [];
+        let targetBlockingPoses: Array<Record<string, unknown>> | undefined;
+        let compiledFromBeats = false;
+
+        if (Array.isArray(parsed.beats) && parsed.beats.length > 0) {
+          toolCallsUsed.push("choreography_compiler");
+          sendEvent({ type: "tool", name: "choreography_compiler" });
+          blockingPoses = poseLibrary.compileChoreographyToBlockingPoses(
+            parsed.beats as Array<Record<string, unknown>>,
+            duration,
+            pOpts
+          );
+          compiledFromBeats = true;
+
+          if (Array.isArray(parsed.targetBeats) && parsed.targetBeats.length > 0) {
+            targetBlockingPoses = poseLibrary.compileChoreographyToBlockingPoses(
+              parsed.targetBeats as Array<Record<string, unknown>>,
+              duration,
+              pOpts
+            );
+          }
+        } else if (Array.isArray(parsed.blockingPoses)) {
+          blockingPoses = parsed.blockingPoses as Array<Record<string, unknown>>;
+          if (Array.isArray(parsed.targetBlockingPoses) && parsed.targetBlockingPoses.length > 0) {
+            targetBlockingPoses = parsed.targetBlockingPoses as Array<Record<string, unknown>>;
           }
         }
-        return (await ai.interactions.create(
-          params as Parameters<typeof ai.interactions.create>[0]
-        )) as unknown as InteractionLike;
+
+        // Run prompt-aware semantic critic & auto-polisher on new generations
+        if (!isRefinement && blockingPoses.length > 0) {
+          toolCallsUsed.push("prompt_critic");
+          sendEvent({ type: "tool", name: "prompt_critic" });
+          const critiqued = promptCritic.auditAndPolishPosesForPrompt(
+            blockingPoses,
+            prompt,
+            duration,
+            pOpts
+          );
+          if (critiqued.poses.length > 0) {
+            blockingPoses = critiqued.poses;
+          }
+        }
+
+        // Always run deterministic biomechanical safety pass + FK seating + pose-intent enrichment
+        if (blockingPoses.length > 0) {
+          toolCallsUsed.push("validate_r15_poses");
+          sendEvent({ type: "tool", name: "validate_r15_poses" });
+          const repaired = poseTools.repairBlockingPoses(blockingPoses, pOpts);
+          blockingPoses = repaired.poses;
+        }
+        if (targetBlockingPoses && targetBlockingPoses.length > 0) {
+          targetBlockingPoses = poseTools.repairBlockingPoses(
+            targetBlockingPoses,
+            pOpts
+          ).poses;
+        }
+
+        return {
+          name,
+          loop,
+          blockingPoses,
+          ...(targetBlockingPoses && targetBlockingPoses.length > 0
+            ? { targetBlockingPoses }
+            : {}),
+          markers,
+          ...(compiledFromBeats ? { compiledFromBeats: true } : {}),
+        };
       };
 
-      let finalInteraction: InteractionLike | null = null;
-      for (let round = 0; round < 5; round++) {
+      let finalRawText = "";
+
+      if (!isRefinement) {
+        // Neuro-symbolic single-shot choreography generation:
+        // Small/weak models (gemini-3.1-flash-lite, gemma, 3B) author clean semantic beats
+        // which compile deterministically into 100/100 R15 poses.
+        const presetNames = poseLibrary.POSE_PRESET_NAMES;
+        const armNames = Object.keys(poseLibrary.ARM_SUBPOSES);
+        const legNames = Object.keys(poseLibrary.LEG_SUBPOSES);
+        const choreoSysPrompt = buildChoreographySystemPrompt(
+          presetNames,
+          armNames,
+          legNames
+        );
+        const choreoSchema = buildChoreographySchema(
+          presetNames,
+          armNames,
+          legNames
+        );
+        const userParts = [
+          `Animation description: "${prompt}"`,
+          `Mood & feel: ${moodLabel}${moodHint ? ` (${moodHint})` : ""}`,
+          `Target duration: ${duration} seconds (end your final beat at time: ${duration})`,
+          "Author 6 to 10 crisp semantic beats matching every phrase and timestamp in the description.",
+        ].join("\n\n");
+
+        const callChoreo = async (withSchema: boolean): Promise<InteractionLike> => {
+          const params: Record<string, unknown> = {
+            model,
+            input: isLegacyGemma ? `${choreoSysPrompt}\n\n${userParts}` : userParts,
+            store: false,
+          };
+          if (!isLegacyGemma) {
+            params.system_instruction = choreoSysPrompt;
+            params.response_format = withSchema
+              ? {
+                  type: "text",
+                  mime_type: "application/json",
+                  schema: choreoSchema,
+                }
+              : {
+                  type: "text",
+                  mime_type: "application/json",
+                };
+          }
+          return (await ai.interactions.create(
+            params as Parameters<typeof ai.interactions.create>[0]
+          )) as unknown as InteractionLike;
+        };
+
+        let interaction: InteractionLike;
         try {
-          finalInteraction = await callInteraction(useTools);
+          interaction = await callChoreo(!isLegacyGemma);
         } catch (err) {
           const info = extractUpstreamError(err);
           if (
-            useTools &&
+            !isLegacyGemma &&
             info.status === 400 &&
-            /tool|function/i.test(info.message)
+            /schema|response_format|json|enum/i.test(info.message)
           ) {
-            useTools = false;
-            finalInteraction = await callInteraction(false);
+            interaction = await callChoreo(false);
           } else {
             throw err;
           }
         }
+        finalRawText = extractTextFromInteraction(interaction);
+      } else {
+        // Refinement mode: keep raw pose editing + Gemini tool calling so targeted tweaks stay surgical
+        const declarations =
+          poseTools.GEMINI_POSE_TOOLS?.[0]?.functionDeclarations ?? [];
+        const interactionTools = declarations.map((fn) => ({
+          type: "function" as const,
+          name: fn.name,
+          description: fn.description,
+          parameters: lowercaseSchemaTypes(fn.parameters) as Record<
+            string,
+            unknown
+          >,
+        }));
+        const sysPrompt = buildSystemPrompt();
+        const userParts = [
+          `Animation description: "${prompt}"`,
+          `Mood & feel: ${moodLabel}${moodHint ? ` (${moodHint})` : ""}`,
+          `Target duration: ${duration} seconds`,
+          `Refine these existing primary character blocking poses according to the feedback:\n${JSON.stringify(existingPoses)}`,
+          existingTargetPoses
+            ? `Also keep and refine this second character (target) blocking pose track:\n${JSON.stringify(existingTargetPoses)}`
+            : "",
+          existingMarkers
+            ? `Also keep and refine these existing animation markers:\n${JSON.stringify(existingMarkers)}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
 
-        const steps = Array.isArray(finalInteraction.steps)
-          ? finalInteraction.steps
-          : [];
-        const fnCalls = steps.filter(
-          (s) => s && s.type === "function_call" && typeof s.name === "string"
-        );
-        if (!fnCalls.length || !useTools) break;
+        let useTools = !isLegacyGemma && interactionTools.length > 0;
+        const historySteps: Array<Record<string, unknown>> = [
+          {
+            type: "user_input",
+            content: [
+              {
+                type: "text",
+                text: isLegacyGemma ? `${sysPrompt}\n\n${userParts}` : userParts,
+              },
+            ],
+          },
+        ];
 
-        historySteps.push(...steps);
-        for (const call of fnCalls) {
-          const callName = String(call.name);
-          const callId = String(call.id || "");
-          const callArgs =
-            call.arguments && typeof call.arguments === "object"
-              ? (call.arguments as Record<string, unknown>)
-              : {};
-          toolCallsUsed.push(callName);
-          sendEvent({ type: "tool", name: callName });
+        const callInteraction = async (
+          withTools: boolean
+        ): Promise<InteractionLike> => {
+          const inputPayload =
+            historySteps.length === 1
+              ? ((historySteps[0].content as Array<{ text: string }>)[0].text)
+              : historySteps;
 
-          const output = poseTools.dispatchGeminiPoseTool(callName, callArgs, {
-            duration,
-            physicsOptions: physicsOptions || {},
-          });
-          historySteps.push({
-            type: "function_result",
-            call_id: callId,
-            name: callName,
-            result: JSON.stringify(output),
-          });
+          const params: Record<string, unknown> = {
+            model,
+            input: inputPayload,
+            store: false,
+          };
+          if (!isLegacyGemma) {
+            params.system_instruction = sysPrompt;
+            if (withTools) {
+              params.tools = interactionTools;
+            } else {
+              params.response_format = {
+                type: "text",
+                mime_type: "application/json",
+              };
+            }
+          }
+          return (await ai.interactions.create(
+            params as Parameters<typeof ai.interactions.create>[0]
+          )) as unknown as InteractionLike;
+        };
+
+        let finalInteraction: InteractionLike | null = null;
+        for (let round = 0; round < 5; round++) {
+          try {
+            finalInteraction = await callInteraction(useTools);
+          } catch (err) {
+            const info = extractUpstreamError(err);
+            if (
+              useTools &&
+              info.status === 400 &&
+              /tool|function/i.test(info.message)
+            ) {
+              useTools = false;
+              finalInteraction = await callInteraction(false);
+            } else {
+              throw err;
+            }
+          }
+
+          const steps = Array.isArray(finalInteraction.steps)
+            ? finalInteraction.steps
+            : [];
+          const fnCalls = steps.filter(
+            (s) => s && s.type === "function_call" && typeof s.name === "string"
+          );
+          if (!fnCalls.length || !useTools) break;
+
+          historySteps.push(...steps);
+          for (const call of fnCalls) {
+            const callName = String(call.name);
+            const callId = String(call.id || "");
+            const callArgs =
+              call.arguments && typeof call.arguments === "object"
+                ? (call.arguments as Record<string, unknown>)
+                : {};
+            toolCallsUsed.push(callName);
+            sendEvent({ type: "tool", name: callName });
+
+            const output = poseTools.dispatchGeminiPoseTool(callName, callArgs, {
+              duration,
+              physicsOptions: physicsOptions || {},
+            });
+            historySteps.push({
+              type: "function_result",
+              call_id: callId,
+              name: callName,
+              result: JSON.stringify(output),
+            });
+          }
         }
+        finalRawText = finalInteraction
+          ? extractTextFromInteraction(finalInteraction)
+          : "";
       }
 
-      const rawText = finalInteraction
-        ? extractTextFromInteraction(finalInteraction)
-        : "";
-      if (!rawText) {
+      if (!finalRawText) {
         const emptyMsg = "Empty response from Gemini.";
         if (wantSse) {
           sendEvent({ type: "error", status: 502, error: emptyMsg });
@@ -426,21 +886,44 @@ export function createGeminiRouter(): Router {
         return;
       }
 
+      // Compile semantic beats (when present), audit against prompt cues, and repair anatomy/floor seating
+      let outputText = finalRawText;
+      let compiledFromBeats = false;
+      try {
+        const parsedDraft = JSON.parse(stripJsonFences(finalRawText)) as Record<
+          string,
+          unknown
+        >;
+        if (
+          parsedDraft &&
+          (Array.isArray(parsedDraft.beats) ||
+            Array.isArray(parsedDraft.blockingPoses))
+        ) {
+          const compiled = compileAndAuditDraft(parsedDraft);
+          compiledFromBeats = Boolean(compiled.compiledFromBeats);
+          outputText = JSON.stringify(compiled);
+        }
+      } catch {
+        // Leave outputText untouched so client surfaces its JSON parse error verbatim
+      }
+
       if (wantSse) {
         sendEvent({
           type: "done",
           ok: true,
-          text: rawText,
+          text: outputText,
           model,
           toolCallsUsed,
+          compiledFromBeats,
         });
         res.end();
       } else {
         res.json({
           ok: true,
-          text: rawText,
+          text: outputText,
           model,
           toolCallsUsed,
+          compiledFromBeats,
         });
       }
     } catch (err) {
