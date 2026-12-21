@@ -582,68 +582,13 @@ textarea {
 
 .showcase-diagram {
   background: var(--surface-subtle);
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--divider);
+  padding: 16px 18px 20px;
 }
 
 .diagram-svg {
   width: 100%;
   height: auto;
   display: block;
-}
-
-.showcase-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.showcase-item {
-  appearance: none;
-  border: 0;
-  border-bottom: 1px solid var(--divider);
-  background: transparent;
-  padding: 15px 22px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  transition: background-color 140ms ease;
-}
-
-.showcase-item:last-child {
-  border-bottom: 0;
-}
-
-.showcase-item:hover {
-  background: var(--surface-subtle);
-}
-
-.showcase-item-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.showcase-item-main strong {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.showcase-item-main span {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.showcase-go {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--accent);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 /* ---------- Screen 2: Browser-Only Gemini Key & Model Settings ---------- */
@@ -1372,41 +1317,6 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Interactive Prompt Starters */
-.prompt-starters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 4px;
-}
-
-.starters-label {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-right: 2px;
-}
-
-.starter-btn {
-  appearance: none;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 6px 11px;
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
-}
-
-.starter-btn:hover {
-  border-color: var(--accent-border);
-  color: var(--accent);
-  background: var(--accent-soft);
 }
 
 /* Inline Notice */
@@ -2138,94 +2048,6 @@ textarea {
   font-weight: 600;
 }
 
-.studio-preset-card {
-  padding: 12px 16px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.studio-preset-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.preset-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  flex-wrap: wrap;
-}
-
-.preset-tab {
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.preset-tab:hover {
-  color: var(--text);
-}
-
-.preset-tab.active {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-xs);
-}
-
-.preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(114px, 1fr));
-  gap: 6px;
-}
-
-.preset-chip {
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--text);
-  border-radius: var(--radius-xs);
-  padding: 7px 9px;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
-}
-
-.preset-chip:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.preset-chip.airborne {
-  border-color: var(--accent-border);
-}
-
-.studio-override-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
-}
-
 .studio-inspector {
   padding: 16px;
   display: flex;
@@ -2388,10 +2210,6 @@ textarea {
 @media (max-width: 640px) {
   .welcome-screen {
     padding: 24px 16px 40px;
-  }
-
-  .studio-override-row {
-    grid-template-columns: 1fr;
   }
 
   .physics-strip {
