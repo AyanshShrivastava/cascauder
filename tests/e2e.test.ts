@@ -556,40 +556,32 @@ test("Cascadeur physics solve, view-mode toggle, Studio exports, MCP tools and o
     assert.equal(sheetImg.mimeType, "image/png");
     assertPngBase64(sheetImg.data, "PhysicsContactSheet");
 
-    // 8. Frontend serves V2 Cascadeur Studio UI + ZMP/velocity overlays assets
+    // 8. Frontend serves modern AnimAi UI + offline engine assets + zero key leakage
     const html = await (await fetch(`${server.baseUrl}/`)).text();
-    assert.match(html, /studio-shell/);
-    assert.match(html, /data-tab="physics"/);
-    assert.match(html, /data-tab="pose"/);
-    assert.match(html, /blocking-pose-list/);
-    assert.match(html, /telemetry-canvas/);
-    assert.match(html, /physics-hud/);
-    assert.match(html, /ts-zmp/);
-    assert.match(html, /bake-mode-toggle/);
-    assert.match(html, /btn-apply-blocking/);
-    assert.match(html, /btn-add-pose/);
-    assert.match(html, /btn-bp-json-mode/);
-    assert.match(html, /Physics-Solved/);
-    assert.match(html, /Raw Blocking Poses/);
-    assert.match(html, /btn-solve-physics/);
-    assert.match(html, /btn-export-studio/);
-    assert.match(html, /export-modal/);
-    assert.match(html, /export-bake-toggle/);
-    assert.match(html, /connections-modal/);
-    const rigJs = await (await fetch(`${server.baseUrl}/r15-rig.js`)).text();
-    assert.match(rigJs, /createPhysicsOverlay/);
-    assert.match(rigJs, /pointInPolygon/);
-    assert.match(rigJs, /comVelocity/);
-    assert.match(rigJs, /inSupportPolygon/);
+    assert.match(html, /AnimAi/);
+    assert.match(html, /Client-Side 3D Animation|browser physics solver/);
+    assert.match(html, /btn-studio-ground/);
+    assert.match(html, /btn-studio-smart-fix/);
+    assert.match(html, /studio-rx/);
+    assert.match(html, /studio-scrubber/);
+    assert.match(html, /btn-export-fbx/);
+    assert.doesNotMatch(html, /AIzaSy/i, "No built-in Gemini API keys in HTML");
+
     const appJs = await (await fetch(`${server.baseUrl}/app.js`)).text();
-    assert.match(appJs, /telemetry-canvas/);
-    assert.match(appJs, /bakeMode/);
-    assert.match(appJs, /blocking-pose-list/);
+    assert.match(appJs, /AutoPhysics V5/);
+    assert.match(appJs, /generateFbx/);
+    assert.doesNotMatch(appJs, /AIzaSy/i, "No built-in Gemini API keys in app.js");
+
     const stylesCss = await (await fetch(`${server.baseUrl}/styles.css`)).text();
-    assert.match(stylesCss, /100vh/);
-    const renderJs = await (await fetch(`${server.baseUrl}/render-app.js`)).text();
-    assert.match(renderJs, /physicsOverlay/);
-    assert.match(renderJs, /inSupportPolygon/);
+    assert.match(stylesCss, /brand-logo/);
+
+    const fbxExporterJs = await (await fetch(`${server.baseUrl}/engine/fbx-exporter.js`)).text();
+    assert.match(fbxExporterJs, /generateFbxBinary/);
+    assert.match(fbxExporterJs, /STUD_TO_CM/);
+
+    const physicsSolverJs = await (await fetch(`${server.baseUrl}/engine/physics-solver.js`)).text();
+    assert.match(physicsSolverJs, /solveHandGroundContactIK/);
+    assert.match(physicsSolverJs, /solveWorldFootPinIK/);
   } finally {
     await client.close();
     await server.close();

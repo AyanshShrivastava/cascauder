@@ -356,8 +356,12 @@ export function executeValidateR15Poses(args, duration = 1.2, physicsOpts = {}) 
         const t = Number(kf.time) || 0;
         const poses = buildPoseMapFromBlocking(kf);
         const kin = computeR15Kinematics(poses, massScale);
+        const hasHandSupport = Boolean(
+            (kf.contacts?.LeftHand === true || kf.contacts?.RightHand === true) &&
+            (kin.leftHandMinY <= 0.35 || kin.rightHandMinY <= 0.35)
+        );
         const isAir = Boolean(kf.airborne) ||
-            (kf.contacts?.LeftFoot === false && kf.contacts?.RightFoot === false);
+            (kf.contacts?.LeftFoot === false && kf.contacts?.RightFoot === false && !hasHandSupport);
         const poseIssues = [];
 
         // 1. Check joint anatomical limits

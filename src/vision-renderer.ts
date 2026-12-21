@@ -6,6 +6,7 @@ import type { CameraAngle, SyncedAnimation } from "./types.js";
 function findChromeExecutable(): string | undefined {
   const candidates = [
     process.env.CHROME_PATH,
+    "/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/usr/bin/google-chrome",

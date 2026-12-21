@@ -123,6 +123,32 @@ export function quatToEulerDeg(
   ];
 }
 
+export function quatToContinuousEulerDeg(
+  q: [number, number, number, number],
+  prevEuler?: [number, number, number] | null
+): [number, number, number] {
+  const raw = quatToEulerDeg(q);
+  if (!prevEuler) return raw;
+  const out: [number, number, number] = [raw[0], raw[1], raw[2]];
+  for (let i = 0; i < 3; i++) {
+    const p = prevEuler[i] ?? 0;
+    let diff = out[i] - p;
+    while (diff > 180) {
+      out[i] -= 360;
+      diff -= 360;
+    }
+    while (diff < -180) {
+      out[i] += 360;
+      diff += 360;
+    }
+  }
+  return [
+    Math.round(out[0] * 100) / 100,
+    Math.round(out[1] * 100) / 100,
+    Math.round(out[2] * 100) / 100,
+  ];
+}
+
 export function normalizeQuat(
   q: [number, number, number, number]
 ): [number, number, number, number] {
@@ -351,7 +377,7 @@ export function normalizeAnimation(params: {
   };
 }
 
-function sampleSinglePass(
+export function sampleSinglePass(
   animation: SyncedAnimation,
   wrappedTime: number
 ): Record<string, Omit<JointSampleDetail, "angularVelocityDegPerSec">> {

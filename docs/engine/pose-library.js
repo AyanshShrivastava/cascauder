@@ -217,12 +217,12 @@ export const LEG_SUBPOSES = {
     RightFoot: [28, 0, 0],
   },
   wide_slam: {
-    LeftUpperLeg: [52, -16, -28],
-    LeftLowerLeg: [-84, 0, 0],
-    LeftFoot: [24, 0, 12],
-    RightUpperLeg: [52, 16, 28],
-    RightLowerLeg: [-84, 0, 0],
-    RightFoot: [24, 0, -12],
+    LeftUpperLeg: [74, -16, -28],
+    LeftLowerLeg: [-112, 0, 0],
+    LeftFoot: [34, 0, 14],
+    RightUpperLeg: [74, 16, 28],
+    RightLowerLeg: [-112, 0, 0],
+    RightFoot: [34, 0, -14],
   },
   flying_knee_right: {
     LeftUpperLeg: [-26, 0, -10],
@@ -380,7 +380,7 @@ export const POSE_PRESETS = {
   airborne_recoil:        { airborne: true,  hipY: 3.6,   lowerTorso: [34, 10, 12],  upperTorso: [28, 12, 10],  head: [20, 0, 0],   arms: "spread_balance",    legs: "tuck",              contacts: { LeftFoot: false, RightFoot: false } },
 
   // Strikes / Ground Action
-  ground_fist_slam_wide:  { airborne: false, hipY: -0.95, lowerTorso: [-24, 0, 0],   upperTorso: [-44, 0, 0],   head: [34, 0, 0],   arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true, LeftHand: true, RightHand: true } },
+  ground_fist_slam_wide:  { airborne: false, hipY: -0.95, lowerTorso: [-28, 0, 0],   upperTorso: [-48, 0, 0],   head: [38, 0, 0],   arms: "slam_ground",       legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true, LeftHand: true, RightHand: true } },
   overhead_windup_standing:{ airborne: false, hipY: -0.14, lowerTorso: [8, 0, 0],    upperTorso: [14, 0, 0],    head: [-10, 0, 0],  arms: "overhead_clasped",  legs: "wide_slam",         contacts: { LeftFoot: true, RightFoot: true } },
   punch_jab_left:         { airborne: false, hipY: -0.22, lowerTorso: [-8, 18, 0],   upperTorso: [-12, 24, 0],  head: [8, -22, 0],  arms: "punch_left",        legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },
   punch_cross_right:      { airborne: false, hipY: -0.24, lowerTorso: [-10, -24, 0], upperTorso: [-16, -34, 0], head: [10, 28, 0],  arms: "punch_right",       legs: "lunge_left",        contacts: { LeftFoot: true, RightFoot: true } },

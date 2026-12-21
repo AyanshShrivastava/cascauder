@@ -66,32 +66,86 @@ export function eulerDegToQuat(deg, order = "XYZ") {
         c1 * c2 * c3 - s1 * s2 * s3,
     ]);
 }
-export function quatToEulerDeg(q) {
+export function quatToEulerDeg(q, order = "XYZ") {
     const [x, y, z, w] = normalizeQuat(q);
-    // Extract XYZ Euler matching Three.js Matrix4 / Roblox CFrame:ToEulerAnglesXYZ()
     const m11 = 1 - 2 * (y * y + z * z);
     const m12 = 2 * (x * y - z * w);
     const m13 = 2 * (x * z + y * w);
+    const m21 = 2 * (x * y + z * w);
     const m22 = 1 - 2 * (x * x + z * z);
     const m23 = 2 * (y * z - x * w);
+    const m31 = 2 * (x * z - y * w);
     const m32 = 2 * (y * z + x * w);
     const m33 = 1 - 2 * (x * x + y * y);
-    const clamped = Math.max(-1, Math.min(1, m13));
-    const ry = Math.asin(clamped);
+
     let rx = 0;
+    let ry = 0;
     let rz = 0;
-    if (Math.abs(clamped) < 0.9999999) {
-        rx = Math.atan2(-m23, m33);
-        rz = Math.atan2(-m12, m11);
-    }
-    else {
-        rx = Math.atan2(m32, m22);
-        rz = 0;
+    if (order === "YXZ") {
+        const clamped = Math.max(-1, Math.min(1, -m23));
+        rx = Math.asin(clamped);
+        if (Math.abs(clamped) < 0.9999999) {
+            ry = Math.atan2(m13, m33);
+            rz = Math.atan2(m21, m22);
+        } else {
+            ry = Math.atan2(-m31, m11);
+            rz = 0;
+        }
+    } else {
+        const clamped = Math.max(-1, Math.min(1, m13));
+        ry = Math.asin(clamped);
+        if (Math.abs(clamped) < 0.9999999) {
+            rx = Math.atan2(-m23, m33);
+            rz = Math.atan2(-m12, m11);
+        } else {
+            rx = Math.atan2(m32, m22);
+            rz = 0;
+        }
     }
     return [
         Math.round(rx * RAD2DEG * 100) / 100,
         Math.round(ry * RAD2DEG * 100) / 100,
         Math.round(rz * RAD2DEG * 100) / 100,
+    ];
+}
+
+export function quatToContinuousEulerDeg(q, prevEuler = null) {
+    const rawXYZ = quatToEulerDeg(q, "XYZ");
+    const rawYXZ = quatToEulerDeg(q, "YXZ");
+    if (!prevEuler) {
+        return Math.abs(rawYXZ[1]) > Math.abs(rawXYZ[1]) ? rawYXZ : rawXYZ;
+    }
+    const unwrap = (raw) => {
+        const out = [raw[0], raw[1], raw[2]];
+        for (let i = 0; i < 3; i++) {
+            const p = prevEuler[i] ?? 0;
+            let diff = out[i] - p;
+            while (diff > 180) {
+                out[i] -= 360;
+                diff -= 360;
+            }
+            while (diff < -180) {
+                out[i] += 360;
+                diff += 360;
+            }
+        }
+        return out;
+    };
+    const candXYZ = unwrap(rawXYZ);
+    const candYXZ = unwrap(rawYXZ);
+    const distSqXYZ =
+        (candXYZ[0] - prevEuler[0]) ** 2 +
+        (candXYZ[1] - prevEuler[1]) ** 2 +
+        (candXYZ[2] - prevEuler[2]) ** 2;
+    const distSqYXZ =
+        (candYXZ[0] - prevEuler[0]) ** 2 +
+        (candYXZ[1] - prevEuler[1]) ** 2 +
+        (candYXZ[2] - prevEuler[2]) ** 2;
+    const best = distSqYXZ <= distSqXYZ ? candYXZ : candXYZ;
+    return [
+        Math.round(best[0] * 100) / 100,
+        Math.round(best[1] * 100) / 100,
+        Math.round(best[2] * 100) / 100,
     ];
 }
 export function normalizeQuat(q) {
@@ -320,7 +374,7 @@ function getCompiledTracks(animation) {
     return tracks;
 }
 
-function sampleSinglePass(animation, wrappedTime) {
+export function sampleSinglePass(animation, wrappedTime) {
     const tracks = getCompiledTracks(animation);
     const out = {};
     for (const [joint, track] of tracks.entries()) {
@@ -434,7 +488,7 @@ export function samplePoseFast(animation, timestamp) {
 }
 
 export function wrapTimestamp(timestamp, duration, loop) {
-    if (duration <= 0)
+    if (!Number.isFinite(duration) || duration <= 0)
         return 0;
     if (loop) {
         const mod = ((timestamp % duration) + duration) % duration;

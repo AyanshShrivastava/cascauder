@@ -11,7 +11,7 @@
     "build": "tsc && node -e \"const fs=require('fs');fs.cpSync('src/public','dist/src/public',{recursive:true});\"",
     "start": "node dist/src/cli.js",
     "dev": "npm run build && node dist/src/cli.js",
-    "test": "npm run build && node --test dist/tests/physics.test.js dist/tests/e2e.test.js"
+    "test": "npm run build && node --test dist/tests/physics.test.js dist/tests/e2e.test.js tests/choreography-planner.test.mjs tests/pose-intent.test.mjs tests/pose-library.test.mjs tests/two-char-physics.test.mjs tests/fbx-and-physics.test.mjs"
   },
   "license": "MIT",
   "dependencies": {

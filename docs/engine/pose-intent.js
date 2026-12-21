@@ -219,7 +219,7 @@ export function analyzePoseSequence(blockingPoses, options = {}) {
       kf.airborne !== false &&
       (highHip || bothFeetClearlyOff || tuckedInAir || peakedBetweenLower || (verticalFlip && f.minFootY > 0.22));
 
-    const inferredAirborne = explicitAir || explicitBothOff || implicitAir;
+    const inferredAirborne = explicitAir || (explicitBothOff && !handSupport) || implicitAir;
     if (implicitAir && !explicitAir && !explicitBothOff) hasImplicitJump = true;
 
     // Infer contacts cleanly without clobbering explicit user flags

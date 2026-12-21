@@ -209,6 +209,59 @@ const ACTION_RULES = [
     }),
   },
   {
+    id: "aerial_spin",
+    match: /\b(?:spin|spinning|twirl|360|540|720)\b/i,
+    multiBeat: (start, end, cues) => {
+      const span = end - start;
+      const degMatch = /\b(180|270|360|540|720)\b/.exec(cues.rawText || "");
+      const targetDeg = degMatch ? Number(degMatch[1]) : 360;
+      const isAir = Boolean(cues.aerial || targetDeg >= 180);
+      if (span >= 0.45) {
+        return [
+          {
+            time: round2(start + span * 0.35),
+            name: "Spin_Launch",
+            preset: "launch_leap",
+            airborne: isAir,
+            hipY: isAir ? 2.1 : undefined,
+            facingDeg: Math.round(targetDeg * 0.38),
+            torsoTwistDeg: 22,
+            easingStyle: "Cubic",
+            easingDirection: "Out",
+          },
+          {
+            time: round2(start + span * 0.88),
+            name: "Aerial_Spin_Apex",
+            preset: "spinning_knee_apex",
+            legPose: "tuck",
+            armPose: "spread_balance",
+            airborne: isAir,
+            hipY: isAir ? 3.0 : undefined,
+            facingDeg: targetDeg,
+            torsoTwistDeg: 32,
+            easingStyle: "Sine",
+            easingDirection: "InOut",
+          },
+        ];
+      }
+      return [
+        {
+          time: round2(start + span * 0.6),
+          name: "Aerial_Spin_Apex",
+          preset: "spinning_knee_apex",
+          legPose: "tuck",
+          armPose: "spread_balance",
+          airborne: isAir,
+          hipY: isAir ? 2.8 : undefined,
+          facingDeg: targetDeg,
+          torsoTwistDeg: 32,
+          easingStyle: "Cubic",
+          easingDirection: "InOut",
+        },
+      ];
+    },
+  },
+  {
     id: "sword_slash",
     match: /\b(overhead\s+slash|sword\s+slash|slash|cleave)\b/i,
     beat: (cues) => {

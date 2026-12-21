@@ -25,6 +25,7 @@ import {
     normalizeAnimation,
     normalizeQuat,
     quatAngleDeg,
+    quatToContinuousEulerDeg,
     quatToEulerDeg,
     R15_PART_NAMES,
     sampleAnimationAtTime,
@@ -305,6 +306,13 @@ const FOOT_CORNERS_LOCAL = [
     [-0.42, -0.21, 0.44],
 ];
 
+export const HAND_CORNERS_LOCAL = [
+    [-0.32, -0.18, -0.32],
+    [0.32, -0.18, -0.32],
+    [0.32, -0.18, 0.32],
+    [-0.32, -0.18, 0.32],
+];
+
 /* ==========================================================================
    Math Primitives
    ========================================================================== */
@@ -491,6 +499,21 @@ export function computeR15Kinematics(poses, massScale = 1.0) {
     };
     const lf = footInfo("LeftFoot");
     const rf = footInfo("RightFoot");
+    const handInfo = (handName) => {
+        const pos = worldPos[handName];
+        const quat = worldQuat[handName];
+        let minY = Infinity;
+        const cornersXZ = [];
+        for (const c of HAND_CORNERS_LOCAL) {
+            const w = add3(pos, rotateVecByQuat(c, quat));
+            if (w[1] < minY) minY = w[1];
+            cornersXZ.push([round3(w[0]), round3(w[2])]);
+        }
+        const palmCenter = add3(pos, rotateVecByQuat([0, -0.18, 0], quat));
+        return { minY, cornersXZ, palmCenter };
+    };
+    const lh = handInfo("LeftHand");
+    const rh = handInfo("RightHand");
     return {
         worldPos,
         worldQuat,
@@ -504,6 +527,12 @@ export function computeR15Kinematics(poses, massScale = 1.0) {
         rightFootCornersXZ: rf.cornersXZ,
         leftHandPos: worldPos.LeftHand,
         rightHandPos: worldPos.RightHand,
+        leftHandMinY: lh.minY,
+        rightHandMinY: rh.minY,
+        leftHandPalmCenter: lh.palmCenter,
+        rightHandPalmCenter: rh.palmCenter,
+        leftHandCornersXZ: lh.cornersXZ,
+        rightHandCornersXZ: rh.cornersXZ,
     };
 }
 
@@ -868,39 +897,45 @@ function solveWorldFootPinIK(poses, side, targetSoleXZ, targetSoleY = 0, blendWe
     return Math.hypot(afterSole[0] - targetSoleXZ[0], afterSole[2] - targetSoleXZ[1]);
 }
 
-function solveHandGroundContactIK(poses, side, targetHandY = 0.08, massScale = 1.0) {
+export function solveHandGroundContactIK(poses, side, targetHandY = 0.08, massScale = 1.0) {
     const upperName = `${side}UpperArm`;
     const lowerName = `${side}LowerArm`;
-    let moved = false;
+    const curUpper = poses[upperName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+    const curLower = poses[lowerName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+    const savedUpperQ = curUpper.quaternion;
+    const savedLowerQ = curLower.quaternion;
 
-    for (let iter = 0; iter < 3; iter++) {
+    const kinInit = computeR15Kinematics(poses, massScale);
+    const initMinY = side === "Left" ? kinInit.leftHandMinY : kinInit.rightHandMinY;
+    if (initMinY > 1.85 || (poses.LowerTorso?.position?.[1] ?? 0) > 1.8) {
+        return false;
+    }
+
+    let moved = false;
+    for (let iter = 0; iter < 4; iter++) {
         const kin = computeR15Kinematics(poses, massScale);
-        const handPos = side === "Left" ? kin.leftHandPos : kin.rightHandPos;
-        const errY = targetHandY - handPos[1];
+        const curMinY = side === "Left" ? kin.leftHandMinY : kin.rightHandMinY;
+        const errY = targetHandY - curMinY;
         if (Math.abs(errY) < 0.02) break;
 
-        const curUpper = poses[upperName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
-        const curLower = poses[lowerName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
         const uDeg = quatToEulerDeg(curUpper.quaternion);
         const lDeg = quatToEulerDeg(curLower.quaternion);
 
-        // Measure exact FK sensitivity (dHandY / dUpperArmRx) so sign is ALWAYS correct
         const probeDeg = 4;
-        const savedQ = poses[upperName]?.quaternion;
         poses[upperName] = {
             position: curUpper.position,
             quaternion: eulerDegToQuat([clampNum(uDeg[0] + probeDeg, -145, 168), uDeg[1], uDeg[2]], "XYZ"),
         };
         const probeKin = computeR15Kinematics(poses, massScale);
-        const probeY = side === "Left" ? probeKin.leftHandPos[1] : probeKin.rightHandPos[1];
-        const dyPerDeg = (probeY - handPos[1]) / probeDeg;
+        const probeY = side === "Left" ? probeKin.leftHandMinY : probeKin.rightHandMinY;
+        const dyPerDeg = (probeY - curMinY) / probeDeg;
 
-        if (Math.abs(dyPerDeg) > 0.002) {
-            const stepDeg = clampNum(errY / dyPerDeg, -26, 26);
+        if (Math.abs(dyPerDeg) > 0.001) {
+            const stepDeg = clampNum(errY / dyPerDeg, -28, 28);
             const nextUpperX = clampNum(uDeg[0] + stepDeg, -145, 168);
             const nextLowerX = errY > 0.02
-                ? clampNum(lDeg[0] + Math.min(10, errY * 14), 0, 138)
-                : clampNum(lDeg[0] - Math.min(8, Math.abs(errY) * 8), 8, 120);
+                ? clampNum(lDeg[0] + Math.min(12, errY * 16), 0, 138)
+                : clampNum(lDeg[0] - Math.min(10, Math.abs(errY) * 10), 0, 138);
             poses[upperName] = {
                 position: curUpper.position,
                 quaternion: eulerDegToQuat([nextUpperX, uDeg[1], uDeg[2]], "XYZ"),
@@ -911,11 +946,150 @@ function solveHandGroundContactIK(poses, side, targetHandY = 0.08, massScale = 1
             };
             moved = true;
         } else {
-            poses[upperName] = { position: curUpper.position, quaternion: savedQ || curUpper.quaternion };
+            poses[upperName] = { position: curUpper.position, quaternion: savedUpperQ };
+            poses[lowerName] = { position: curLower.position, quaternion: savedLowerQ };
             break;
         }
     }
-    return moved;
+
+    const kinFinal = computeR15Kinematics(poses, massScale);
+    const finalMinY = side === "Left" ? kinFinal.leftHandMinY : kinFinal.rightHandMinY;
+    const reached = finalMinY <= 0.18 && finalMinY >= -0.06;
+    if (!reached) {
+        poses[upperName] = { position: curUpper.position, quaternion: savedUpperQ };
+        poses[lowerName] = { position: curLower.position, quaternion: savedLowerQ };
+        return false;
+    }
+    return true;
+}
+
+export function solveWorldHandPinIK(
+    poses,
+    side,
+    targetAnchorXZ,
+    targetAnchorY = 0.04,
+    blendWeight = 1.0,
+    massScale = 1.0
+) {
+    const upperName = `${side}UpperArm`;
+    const lowerName = `${side}LowerArm`;
+    const curUpper = poses[upperName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+    const curLower = poses[lowerName] ?? { position: [0, 0, 0], quaternion: [0, 0, 0, 1] };
+    const savedUpperQ = curUpper.quaternion;
+    const savedLowerQ = curLower.quaternion;
+
+    const kin0 = computeR15Kinematics(poses, massScale);
+    const handPos0 = side === "Left" ? kin0.leftHandPalmCenter : kin0.rightHandPalmCenter;
+    const initialDist = Math.hypot(
+        handPos0[0] - targetAnchorXZ[0],
+        handPos0[1] - targetAnchorY,
+        handPos0[2] - targetAnchorXZ[1]
+    );
+
+    if ((poses.LowerTorso?.position?.[1] ?? 0) > 1.8 || handPos0[1] - targetAnchorY > 2.0) {
+        return {
+            reached: false,
+            posErr3D: initialDist,
+            minY: side === "Left" ? kin0.leftHandMinY : kin0.rightHandMinY,
+        };
+    }
+
+    let uDeg = quatToEulerDeg(curUpper.quaternion);
+    let lDeg = quatToEulerDeg(curLower.quaternion);
+    let bestErr = initialDist;
+    let bestUpperQ = savedUpperQ;
+    let bestLowerQ = savedLowerQ;
+    const isValid = (minY, err3D) => minY <= 0.18 && minY >= -0.05 && err3D <= 0.28;
+
+    const probe = 4;
+    for (let iter = 0; iter < 8; iter++) {
+        const kin = computeR15Kinematics(poses, massScale);
+        const palmCenter = side === "Left" ? kin.leftHandPalmCenter : kin.rightHandPalmCenter;
+        const curMinY = side === "Left" ? kin.leftHandMinY : kin.rightHandMinY;
+        const errX = targetAnchorXZ[0] - palmCenter[0];
+        const errY = targetAnchorY - curMinY;
+        const errZ = targetAnchorXZ[1] - palmCenter[2];
+        const err3D = Math.hypot(
+            palmCenter[0] - targetAnchorXZ[0],
+            curMinY - targetAnchorY,
+            palmCenter[2] - targetAnchorXZ[1]
+        );
+        if (err3D < bestErr || (isValid(curMinY, err3D) && !isValid(side === "Left" ? kin0.leftHandMinY : kin0.rightHandMinY, bestErr))) {
+            bestErr = err3D;
+            bestUpperQ = poses[upperName].quaternion;
+            bestLowerQ = poses[lowerName].quaternion;
+        }
+        if (isValid(curMinY, err3D) && err3D < 0.08 && Math.abs(errY) < 0.025) break;
+
+        // Measure exact FK sensitivity for shoulder pitch (X) and roll (Z)
+        poses[upperName] = {
+            position: curUpper.position,
+            quaternion: eulerDegToQuat([uDeg[0] + probe, uDeg[1], uDeg[2]], "XYZ"),
+        };
+        const kinX = computeR15Kinematics(poses, massScale);
+        const palmX = side === "Left" ? kinX.leftHandPalmCenter : kinX.rightHandPalmCenter;
+        const dZx = (palmX[2] - palmCenter[2]) / probe;
+
+        poses[upperName] = {
+            position: curUpper.position,
+            quaternion: eulerDegToQuat([uDeg[0], uDeg[1], uDeg[2] + probe], "XYZ"),
+        };
+        const kinZ = computeR15Kinematics(poses, massScale);
+        const palmZ = side === "Left" ? kinZ.leftHandPalmCenter : kinZ.rightHandPalmCenter;
+        const dXx = (palmZ[0] - palmCenter[0]) / probe;
+
+        if (Math.abs(dXx) > 0.001) {
+            uDeg[2] = clampNum(uDeg[2] + clampNum(errX / dXx, -18, 18), -95, 95);
+        }
+        if (Math.abs(dZx) > 0.001) {
+            uDeg[0] = clampNum(uDeg[0] + clampNum(errZ / dZx, -20, 20), -145, 175);
+        }
+
+        // Adjust elbow flex to seat lowest palm corner cleanly at targetAnchorY
+        if (errY > 0.01) {
+            lDeg[0] = clampNum(lDeg[0] + Math.max(8, errY * 180), 0, 130);
+        } else if (errY < -0.01) {
+            lDeg[0] = clampNum(lDeg[0] + Math.min(-8, errY * 180), 0, 130);
+        }
+
+        poses[upperName] = {
+            position: curUpper.position,
+            quaternion: eulerDegToQuat(uDeg, "XYZ"),
+        };
+        poses[lowerName] = {
+            position: curLower.position,
+            quaternion: eulerDegToQuat(lDeg, "XYZ"),
+        };
+    }
+
+    const kinEnd = computeR15Kinematics(poses, massScale);
+    const palmEnd = side === "Left" ? kinEnd.leftHandPalmCenter : kinEnd.rightHandPalmCenter;
+    const finalMinY = side === "Left" ? kinEnd.leftHandMinY : kinEnd.rightHandMinY;
+    const endErr3D = Math.hypot(
+        palmEnd[0] - targetAnchorXZ[0],
+        finalMinY - targetAnchorY,
+        palmEnd[2] - targetAnchorXZ[1]
+    );
+    const endOk = isValid(finalMinY, endErr3D);
+
+    if (!endOk) {
+        poses[upperName] = { position: curUpper.position, quaternion: bestUpperQ };
+        poses[lowerName] = { position: curLower.position, quaternion: bestLowerQ };
+        const kinBest = computeR15Kinematics(poses, massScale);
+        const palmBest = side === "Left" ? kinBest.leftHandPalmCenter : kinBest.rightHandPalmCenter;
+        const bestMinY = side === "Left" ? kinBest.leftHandMinY : kinBest.rightHandMinY;
+        const bestFinalErr = Math.hypot(
+            palmBest[0] - targetAnchorXZ[0],
+            bestMinY - targetAnchorY,
+            palmBest[2] - targetAnchorXZ[1]
+        );
+        return {
+            reached: isValid(bestMinY, bestFinalErr),
+            posErr3D: bestFinalErr,
+            minY: bestMinY,
+        };
+    }
+    return { reached: true, posErr3D: endErr3D, minY: finalMinY };
 }
 
 function applyVestibularHeadStabilization(poses, strength, airborne = false, massScale = 1.0) {
@@ -1429,10 +1603,14 @@ function buildPoseMapAtTime(animation, t) {
     // Always sample unwrapped inside the solver so t=duration evaluates the real end pose
     // instead of wrapping back to t=0 (which caused cyclic warm-start teleports!).
     let unwrapped = animation;
-    if (animation.loop) {
+    const missingDuration = !Number.isFinite(animation.duration) || animation.duration <= 0;
+    if (animation.loop || missingDuration) {
         unwrapped = UNWRAPPED_ANIM_CACHE.get(animation);
         if (!unwrapped) {
-            unwrapped = { ...animation, loop: false };
+            const derivedDuration = missingDuration
+                ? Math.max(0.01, ...(animation.keyframes || []).map((k) => Number(k.time) || 0))
+                : animation.duration;
+            unwrapped = { ...animation, duration: derivedDuration, loop: false };
             UNWRAPPED_ANIM_CACHE.set(animation, unwrapped);
         }
     }
@@ -1447,7 +1625,7 @@ function buildPoseMapAtTime(animation, t) {
     return map;
 }
 
-function analyzeBlockingContacts(rawAnim, massScale, poseIntentAware = true) {
+export function analyzeBlockingContacts(rawAnim, massScale, poseIntentAware = true) {
     const poseMaps = rawAnim.keyframes.map((kf) => buildPoseMapAtTime(rawAnim, kf.time));
     const kins = poseMaps.map((p) => computeR15Kinematics(p, massScale));
     const intentInput = rawAnim.keyframes.map((kf, idx) => ({
@@ -1489,14 +1667,18 @@ function analyzeBlockingContacts(rawAnim, massScale, poseIntentAware = true) {
             : (pa ? pa.contacts.RightFoot : rightFootAuto);
         const leftHandPinned = Boolean(kf.contacts?.LeftHand ?? pa?.contacts?.LeftHand);
         const rightHandPinned = Boolean(kf.contacts?.RightHand ?? pa?.contacts?.RightHand);
+        const hasHandSupport = (leftHandPinned || rightHandPinned) && (kin.leftHandMinY <= 0.35 || kin.rightHandMinY <= 0.35);
         const airborne =
             explicitlyAirborne ||
-            bothFeetExplicitOff ||
-            (!explicitlyGrounded && !anyExplicitFoot && (
+            (bothFeetExplicitOff && !hasHandSupport) ||
+            (!explicitlyGrounded && !anyExplicitFoot && !hasHandSupport && (
                 Boolean(pa?.inferredAirborne) ||
                 (kin.leftFootMinY > 0.3 && kin.rightFootMinY > 0.3) ||
                 hipLift > 0.65
             ));
+        const fulcrum = hasHandSupport && !leftFootPinned && !rightFootPinned
+            ? "Hands"
+            : (pa?.fulcrum || (airborne ? "None" : "BothFeet"));
         return {
             time: kf.time,
             airborne,
@@ -1508,7 +1690,7 @@ function analyzeBlockingContacts(rawAnim, massScale, poseIntentAware = true) {
             com: kin.com,
             lowerTorsoPos: poses.LowerTorso.position,
             role: pa?.role || "neutral",
-            fulcrum: pa?.fulcrum || (airborne ? "None" : "BothFeet"),
+            fulcrum,
             weightBias: pa?.weightBias || 0,
         };
     });
@@ -1648,8 +1830,16 @@ export function solvePhysicsAnimation(params) {
             teleport: teleportTriggered,
             leftStrictPin: !intervalAirborne && ((kfA.leftFootPinned && kfB.leftFootPinned) || (touchingAtLanding && kfB.leftFootPinned)),
             rightStrictPin: !intervalAirborne && ((kfA.rightFootPinned && kfB.rightFootPinned) || (touchingAtLanding && kfB.rightFootPinned)),
-            leftHandPinned: kfA.leftHandPinned || kfB.leftHandPinned,
-            rightHandPinned: kfA.rightHandPinned || kfB.rightHandPinned,
+            leftHandPinned: !intervalAirborne && (
+                (kfA.leftHandPinned && kfB.leftHandPinned) ||
+                (kfA.leftHandPinned && u <= 0.35) ||
+                (kfB.leftHandPinned && dtToB <= 0.08)
+            ),
+            rightHandPinned: !intervalAirborne && (
+                (kfA.rightHandPinned && kfB.rightHandPinned) ||
+                (kfA.rightHandPinned && u <= 0.35) ||
+                (kfB.rightHandPinned && dtToB <= 0.08)
+            ),
             leftRawSole: kin.leftFootSoleCenter,
             rightRawSole: kin.rightFootSoleCenter,
             aeroVel: [0, 0, 0],
@@ -2537,14 +2727,14 @@ export function solvePhysicsAnimation(params) {
         const finalKin = computeR15Kinematics(poses, massScale);
         const leftF = !meta.airborne && finalKin.leftFootMinY <= 0.18;
         const rightF = !meta.airborne && finalKin.rightFootMinY <= 0.18;
-        const leftH = meta.leftHandPinned || finalKin.leftHandPos[1] <= 0.25;
-        const rightH = meta.rightHandPinned || finalKin.rightHandPos[1] <= 0.25;
+        const leftH = !meta.airborne && (meta.leftHandPinned || finalKin.leftHandMinY <= 0.18);
+        const rightH = !meta.airborne && (meta.rightHandPinned || finalKin.rightHandMinY <= 0.18);
         const grounded = leftF || rightF || leftH || rightH;
         const hullPts = [];
         if (leftF) hullPts.push(...finalKin.leftFootCornersXZ);
         if (rightF) hullPts.push(...finalKin.rightFootCornersXZ);
-        if (leftH) hullPts.push([round3(finalKin.leftHandPos[0]), round3(finalKin.leftHandPos[2])]);
-        if (rightH) hullPts.push([round3(finalKin.rightHandPos[0]), round3(finalKin.rightHandPos[2])]);
+        if (leftH) hullPts.push(...finalKin.leftHandCornersXZ);
+        if (rightH) hullPts.push(...finalKin.rightHandCornersXZ);
         rawRecords.push({
             time: meta.time,
             kin: finalKin,
@@ -2585,25 +2775,34 @@ export function solvePhysicsAnimation(params) {
         poseIntent: poseIntentReport,
     });
 
-    const solvedKeyframes = integratedPoses.map((poses, idx) => ({
-        time: targetFrames[idx].time,
-        name: `Phys_${idx}`,
-        airborne: targetFrames[idx].airborne,
-        ...(targetFrames[idx].teleport ? { teleport: true } : {}),
-        contacts: rawRecords[idx]?.contacts,
-        poses: R15_PART_NAMES.map((joint) => {
-            const p = poses[joint];
-            return {
-                joint,
-                position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
-                rotationDeg: quatToEulerDeg(p.quaternion),
-                quaternion: p.quaternion,
-                easingStyle: "Linear",
-                easingDirection: "Out",
-                weight: 1,
-            };
-        }),
-    }));
+    const prevEulerByJoint = {};
+    const solvedKeyframes = integratedPoses.map((poses, idx) => {
+        const isTeleport = Boolean(targetFrames[idx].teleport);
+        if (isTeleport) {
+            for (const k of Object.keys(prevEulerByJoint)) delete prevEulerByJoint[k];
+        }
+        return {
+            time: targetFrames[idx].time,
+            name: `Phys_${idx}`,
+            airborne: targetFrames[idx].airborne,
+            ...(isTeleport ? { teleport: true } : {}),
+            contacts: rawRecords[idx]?.contacts,
+            poses: R15_PART_NAMES.map((joint) => {
+                const p = poses[joint];
+                const rotDeg = quatToContinuousEulerDeg(p.quaternion, prevEulerByJoint[joint] || null);
+                prevEulerByJoint[joint] = rotDeg;
+                return {
+                    joint,
+                    position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
+                    rotationDeg: rotDeg,
+                    quaternion: p.quaternion,
+                    easingStyle: "Linear",
+                    easingDirection: "Out",
+                    weight: 1,
+                };
+            }),
+        };
+    });
 
     const cleanBaseName = rawAnimation.name.replace(/\s*\[Physics-Solved\]$/i, "").trim() || "Animation";
     const denseSolvedAnimation = {
@@ -3071,14 +3270,14 @@ export function solveTwoCharacterPhysicsAnimation(params) {
             const kFinal = computeR15Kinematics(pose, ms);
             const leftF = !meta.airborne && kFinal.leftFootMinY <= 0.18;
             const rightF = !meta.airborne && kFinal.rightFootMinY <= 0.18;
-            const leftH = meta.leftHandPinned || kFinal.leftHandPos[1] <= 0.25;
-            const rightH = meta.rightHandPinned || kFinal.rightHandPos[1] <= 0.25;
+            const leftH = !meta.airborne && (meta.leftHandPinned || kFinal.leftHandMinY <= 0.18);
+            const rightH = !meta.airborne && (meta.rightHandPinned || kFinal.rightHandMinY <= 0.18);
             const grounded = leftF || rightF || leftH || rightH;
             const hullPts = [];
             if (leftF) hullPts.push(...kFinal.leftFootCornersXZ);
             if (rightF) hullPts.push(...kFinal.rightFootCornersXZ);
-            if (leftH) hullPts.push([round3(kFinal.leftHandPos[0]), round3(kFinal.leftHandPos[2])]);
-            if (rightH) hullPts.push([round3(kFinal.rightHandPos[0]), round3(kFinal.rightHandPos[2])]);
+            if (leftH) hullPts.push(...kFinal.leftHandCornersXZ);
+            if (rightH) hullPts.push(...kFinal.rightHandCornersXZ);
             recList.push({
                 time: meta.time,
                 kin: kFinal,
@@ -3095,29 +3294,38 @@ export function solveTwoCharacterPhysicsAnimation(params) {
     }
 
     const buildOutputAnim = (baseAnim, posesList, frameMeta, recList) => {
+        const prevEuler = {};
         const dense = {
             ...baseAnim,
             source: "AnimAi AutoPhysics V5 (Coupled Cascadeur + OpenSim)",
             updatedAt: new Date().toISOString(),
-            keyframes: posesList.map((poses, idx) => ({
-                time: frameMeta[idx].time,
-                name: `Phys_${idx}`,
-                airborne: frameMeta[idx].airborne,
-                ...(frameMeta[idx].teleport ? { teleport: true } : {}),
-                contacts: recList[idx]?.contacts,
-                poses: R15_PART_NAMES.map((joint) => {
-                    const p = poses[joint];
-                    return {
-                        joint,
-                        position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
-                        rotationDeg: quatToEulerDeg(p.quaternion),
-                        quaternion: p.quaternion,
-                        easingStyle: "Linear",
-                        easingDirection: "Out",
-                        weight: 1,
-                    };
-                }),
-            })),
+            keyframes: posesList.map((poses, idx) => {
+                const isTeleport = Boolean(frameMeta[idx].teleport);
+                if (isTeleport) {
+                    for (const k of Object.keys(prevEuler)) delete prevEuler[k];
+                }
+                return {
+                    time: frameMeta[idx].time,
+                    name: `Phys_${idx}`,
+                    airborne: frameMeta[idx].airborne,
+                    ...(isTeleport ? { teleport: true } : {}),
+                    contacts: recList[idx]?.contacts,
+                    poses: R15_PART_NAMES.map((joint) => {
+                        const p = poses[joint];
+                        const rotDeg = quatToContinuousEulerDeg(p.quaternion, prevEuler[joint] || null);
+                        prevEuler[joint] = rotDeg;
+                        return {
+                            joint,
+                            position: [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])],
+                            rotationDeg: rotDeg,
+                            quaternion: p.quaternion,
+                            easingStyle: "Linear",
+                            easingDirection: "Out",
+                            weight: 1,
+                        };
+                    }),
+                };
+            }),
         };
         return bakeMode === "reduced" ? reduceKeyframesCubicV2(dense) : dense;
     };
