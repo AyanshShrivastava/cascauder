@@ -36,14 +36,6 @@ import {
   solveTwoCharacterPhysicsAnimation,
 } from "./engine/physics-solver.js";
 import {
-  ARM_SUBPOSES,
-  compileBeatToKeyframe,
-  LEG_SUBPOSES,
-  POSE_CATEGORIES,
-  POSE_LABELS,
-  POSE_PRESETS,
-} from "./engine/pose-library.js";
-import {
   executeValidateR15Poses,
   repairBlockingPoses,
 } from "./engine/pose-tools.js";
@@ -267,7 +259,6 @@ const state = {
   studioUndoStack: [],
   studioRedoStack: [],
   studioCopiedPose: null,
-  studioPresetCategory: "combat",
 
   // Saved sessions in localStorage
   savedSessions: loadSessions(),
@@ -318,7 +309,6 @@ const dom = {
   btnGetStarted: $("btn-get-started"),
   btnWelcomePoseStudio: $("btn-welcome-pose-studio"),
   btnWelcomeApiKey: $("btn-welcome-apikey"),
-  showcaseBtns: Array.from(document.querySelectorAll("[data-demo-preset]")),
 
   // Model & BYOK Settings
   apikeyForm: $("apikey-form"),
@@ -363,7 +353,6 @@ const dom = {
   moodPhysicsText: $("mood-physics-text"),
   composeEngineMode: $("compose-engine-mode"),
   btnComposeConnectKey: $("btn-compose-connect-key"),
-  starterBtns: Array.from(document.querySelectorAll("[data-prompt-template]")),
   composeDuration: $("compose-duration"),
   durationParsed: $("duration-parsed"),
   composeFps: $("compose-fps"),
@@ -487,10 +476,6 @@ const dom = {
   btnStudioPastePose: $("btn-studio-paste-pose"),
   btnStudioDelPose: $("btn-studio-del-pose"),
   studioPoseList: $("studio-pose-list"),
-  studioPresetTabs: $("studio-preset-tabs"),
-  studioPresetGrid: $("studio-preset-grid"),
-  studioArmOverride: $("studio-arm-override"),
-  studioLegOverride: $("studio-leg-override"),
   studioNotice: $("studio-notice"),
   studioActivePoseLabel: $("studio-active-pose-label"),
   studioPoseName: $("studio-pose-name"),
@@ -1684,70 +1669,6 @@ function triggerViewEnter(el) {
   el.classList.add("view-enter");
 }
 
-const WELCOME_DEMOS = {
-  martial_combo: {
-    name: "Martial_Arts_Spinning_Knee_Slam",
-    mood: "fighting",
-    duration: 3.0,
-    fps: 120,
-    prompt:
-      "A 3-second martial arts fighting game combo. From 0.0s to 0.5s, the character drops into a deep, coiled crouch with arms pulled back for anticipation. From 0.5s to 1.2s, they explode upward into a high-flying spinning knee strike, twisting their torso mid-air at peak apex. From 1.2s to 2.0s, they transition mid-air by raising both clasped fists high above their head and plummeting downward with heavy gravity. From 2.0s to 2.3s, they slam both fists into the ground in a wide-legged landing stance, absorbing the heavy shock with a deep knee bend. From 2.3s to 3.0s, they smoothly recover back into a balanced, ready fighting stance.",
-  },
-  superhero_landing: {
-    name: "Superhero_One_Knee_Impact",
-    mood: "cinematic",
-    duration: 2.2,
-    fps: 120,
-    prompt:
-      "Superhero landing from high altitude: plummet downward from 0.0s to 0.7s, slam down on one knee and one fist into the ground from 0.7s to 1.2s, hold the head rise from 1.2s to 1.6s, and stand tall into a hero stance by 2.2s.",
-  },
-  sword_leap: {
-    name: "Parkour_Vault_Double_Kick",
-    mood: "energetic",
-    duration: 2.4,
-    fps: 60,
-    prompt:
-      "Sprint forward into a parkour vault from 0.0s to 1.0s, transition into a double kick mid-air from 1.0s to 1.7s, land in a forward roll tuck and recover to ready stance by 2.4s.",
-  },
-};
-
-function launchWelcomeDemo(demoKey) {
-  const spec = WELCOME_DEMOS[demoKey] || WELCOME_DEMOS.martial_combo;
-  const profile = MOOD_PROFILES[spec.mood] || MOOD_PROFILES.general;
-  const draft = draftPosesOffline({
-    prompt: spec.prompt,
-    duration: spec.duration,
-    physicsOptions: { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics },
-  });
-  const parsed = JSON.parse(draft.rawJsonText);
-  const sanitized = sanitizeBlockingPoses(parsed.blockingPoses, spec.duration);
-  const repaired = repairBlockingPoses(sanitized, { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics });
-  const markers = sanitizeMarkers(parsed.markers || [], spec.duration);
-
-  state.lastPoseScore = repaired.score;
-  state.lastToolCalls = draft.toolCallsUsed || [];
-  state.mood = spec.mood;
-  state.physicsOverrides = null;
-  state.currentFps = spec.fps;
-  syncFpsControls(spec.fps);
-
-  runPhysicsSolve({
-    name: spec.name,
-    duration: spec.duration,
-    loop: Boolean(parsed.loop),
-    mood: spec.mood,
-    blockingPoses: repaired.poses,
-    markers,
-    source: `Instant 3D Demo · AutoPhysics V5 (${spec.fps} FPS)`,
-    fps: spec.fps,
-  });
-
-  setScreen("studio");
-  renderMoodPhysicsInfo(spec.mood);
-  openPreviewView();
-  showNotice(dom.previewNotice, `Loaded instant physics demo (${repaired.score}/100) — click Edit in Studio to customize poses.`, "ok");
-}
-
 function syncModeTabs() {
   const isStudioView = state.studioView === "studio";
   const isComposeOrPreview = !isStudioView;
@@ -1860,7 +1781,6 @@ function openStudioView(posesToLoad = null) {
   if (dom.studioMood) dom.studioMood.value = state.mood;
   if (dom.studioAutosolve) dom.studioAutosolve.checked = state.studioAutoSolve;
   syncFpsControls(state.currentFps);
-  initStudioPresetPalette();
   dom.viewCompose.classList.add("hidden");
   dom.viewPreview.classList.add("hidden");
   dom.viewStudio?.classList.remove("hidden");
@@ -2149,17 +2069,10 @@ function closeMobileSidebar() {
    ========================================================================== */
 
 /* ==========================================================================
-   8b. Live Interactive Pose Studio (Playback + Slow-Mo + AutoSolve + Presets)
+   8b. Live Interactive Pose Studio (Playback + Slow-Mo + AutoSolve)
    ========================================================================== */
 
 let studioAutoSolveTimer = null;
-let studioPresetPaletteReady = false;
-
-function formatSubposeLabel(key) {
-  return String(key || "")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 function getSelectedStudioPose() {
   if (!state.studioPoses.length) state.studioPoses.push(makeNeutralStudioPose(0, "Pose 1"));
@@ -2345,121 +2258,6 @@ function scheduleStudioAutoSolve(immediate = false) {
   studioAutoSolveTimer = setTimeout(() => {
     runStudioAutoSolveNow();
   }, 140);
-}
-
-function initStudioPresetPalette() {
-  if (studioPresetPaletteReady) return;
-  studioPresetPaletteReady = true;
-
-  if (dom.studioArmOverride) {
-    dom.studioArmOverride.innerHTML =
-      `<option value="">Keep preset arms…</option>` +
-      Object.keys(ARM_SUBPOSES)
-        .map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(formatSubposeLabel(k))}</option>`)
-        .join("");
-  }
-  if (dom.studioLegOverride) {
-    dom.studioLegOverride.innerHTML =
-      `<option value="">Keep preset legs…</option>` +
-      Object.keys(LEG_SUBPOSES)
-        .map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(formatSubposeLabel(k))}</option>`)
-        .join("");
-  }
-  renderStudioPresetPalette();
-}
-
-function renderStudioPresetPalette() {
-  if (!dom.studioPresetTabs || !dom.studioPresetGrid) return;
-  dom.studioPresetTabs.innerHTML = POSE_CATEGORIES.map((cat) => {
-    const active = cat.id === state.studioPresetCategory ? " active" : "";
-    return `<button type="button" class="preset-tab${active}" role="tab" aria-selected="${cat.id === state.studioPresetCategory}" data-preset-cat="${escapeHtml(cat.id)}">${escapeHtml(cat.label)}</button>`;
-  }).join("");
-
-  const activeCat = POSE_CATEGORIES.find((c) => c.id === state.studioPresetCategory) || POSE_CATEGORIES[0];
-  dom.studioPresetGrid.innerHTML = activeCat.presets
-    .filter((key) => Boolean(POSE_PRESETS[key]))
-    .map((key) => {
-      const p = POSE_PRESETS[key];
-      const airCls = p.airborne ? " airborne" : "";
-      const label = POSE_LABELS[key] || formatSubposeLabel(key);
-      return `<button type="button" class="preset-chip${airCls}" data-stamp-preset="${escapeHtml(key)}" title="Stamp ${escapeHtml(label)}${p.airborne ? " (Airborne)" : ""}">${escapeHtml(label)}</button>`;
-    })
-    .join("");
-}
-
-function stampStudioPreset(presetKey) {
-  if (!POSE_PRESETS[presetKey]) return;
-  pushStudioUndo();
-  const pose = getSelectedStudioPose();
-  const duration = Math.max(getStudioDuration(), pose.time || 0, 1.0);
-  const moodKey = dom.studioMood?.value || state.mood;
-  const profile = MOOD_PROFILES[moodKey] || MOOD_PROFILES.general;
-  const compiled = compileBeatToKeyframe(
-    {
-      preset: presetKey,
-      time: pose.time,
-      name: POSE_LABELS[presetKey] || formatSubposeLabel(presetKey),
-      armPose: dom.studioArmOverride?.value || undefined,
-      legPose: dom.studioLegOverride?.value || undefined,
-    },
-    state.studioSelectedPoseIdx,
-    duration,
-    { ...DEFAULT_PHYSICS_OPTIONS, ...profile.physics }
-  );
-  pose.name = POSE_LABELS[presetKey] || formatSubposeLabel(presetKey);
-  pose.airborne = Boolean(compiled.airborne);
-  pose.contacts = {
-    LeftFoot: Boolean(compiled.contacts?.LeftFoot),
-    RightFoot: Boolean(compiled.contacts?.RightFoot),
-    LeftHand: Boolean(compiled.contacts?.LeftHand),
-    RightHand: Boolean(compiled.contacts?.RightHand),
-  };
-  pose.poses = R15_PART_NAMES.filter((j) => j !== "HumanoidRootPart").map((joint) => {
-    const found = (compiled.poses || []).find((p) => p.joint === joint);
-    return {
-      joint,
-      position: found?.position ? [...found.position] : [0, 0, 0],
-      rotationDeg: found?.rotationDeg ? [...found.rotationDeg] : [0, 0, 0],
-    };
-  });
-  state.studioPlaying = false;
-  state.studioTime = Number(pose.time) || 0;
-  renderStudioPoseList();
-  syncStudioInspector();
-  updateStudioTransportUI();
-  applySelectedStudioPoseToRig();
-  scheduleStudioAutoSolve();
-  showToast(`Stamped ${pose.name}`);
-}
-
-function applyStudioArmOverride(armKey) {
-  if (!armKey || !ARM_SUBPOSES[armKey]) return;
-  pushStudioUndo();
-  const pose = getSelectedStudioPose();
-  for (const [jName, rot] of Object.entries(ARM_SUBPOSES[armKey])) {
-    const entry = getJointEntry(pose, jName);
-    entry.rotationDeg = [...rot];
-  }
-  state.studioPlaying = false;
-  syncStudioInspector();
-  applySelectedStudioPoseToRig();
-  scheduleStudioAutoSolve();
-  showToast(`Applied ${formatSubposeLabel(armKey)} arms`);
-}
-
-function applyStudioLegOverride(legKey) {
-  if (!legKey || !LEG_SUBPOSES[legKey]) return;
-  pushStudioUndo();
-  const pose = getSelectedStudioPose();
-  for (const [jName, rot] of Object.entries(LEG_SUBPOSES[legKey])) {
-    const entry = getJointEntry(pose, jName);
-    entry.rotationDeg = [...rot];
-  }
-  state.studioPlaying = false;
-  syncStudioInspector();
-  applySelectedStudioPoseToRig();
-  scheduleStudioAutoSolve();
-  showToast(`Applied ${formatSubposeLabel(legKey)} legs`);
 }
 
 function renderStudioPoseList() {
@@ -3029,11 +2827,6 @@ function bindEvents() {
   dom.btnWelcomeApiKey?.addEventListener("click", () => {
     setScreen("apikey");
   });
-  dom.showcaseBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      launchWelcomeDemo(btn.dataset.demoPreset);
-    });
-  });
 
   // BYOK Gemini API key & Model settings form
   dom.btnRefreshModels.addEventListener("click", refreshLiveModels);
@@ -3086,29 +2879,6 @@ function bindEvents() {
 
   dom.btnComposeConnectKey?.addEventListener("click", () => {
     setScreen("apikey");
-  });
-
-  dom.starterBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tpl = btn.dataset.promptTemplate || "";
-      const moodKey = btn.dataset.promptMood || "general";
-      const dur = btn.dataset.promptDur || "2.0s";
-      const fps = Number(btn.dataset.promptFps) || 60;
-      dom.promptTextarea.value = tpl;
-      if (MOOD_PROFILES[moodKey]) {
-        state.mood = moodKey;
-        state.physicsOverrides = null;
-        dom.moodBtns.forEach((b) => b.classList.toggle("active", b.dataset.mood === moodKey));
-        renderMoodPhysicsInfo(moodKey);
-      }
-      if (dom.composeDuration) {
-        dom.composeDuration.value = dur;
-        updateDurationPreview();
-      }
-      syncFpsControls(fps);
-      showNotice(dom.composeStatus, "", "");
-      dom.promptTextarea.focus();
-    });
   });
 
   dom.btnSidebarGuides.addEventListener("click", () => {
@@ -3354,23 +3124,6 @@ function bindEvents() {
     syncStudioInspector();
     updateStudioTransportUI();
     applySelectedStudioPoseToRig();
-  });
-  dom.studioPresetTabs?.addEventListener("click", (e) => {
-    const tab = e.target.closest("[data-preset-cat]");
-    if (!tab) return;
-    state.studioPresetCategory = tab.dataset.presetCat;
-    renderStudioPresetPalette();
-  });
-  dom.studioPresetGrid?.addEventListener("click", (e) => {
-    const chip = e.target.closest("[data-stamp-preset]");
-    if (!chip) return;
-    stampStudioPreset(chip.dataset.stampPreset);
-  });
-  dom.studioArmOverride?.addEventListener("change", () => {
-    if (dom.studioArmOverride.value) applyStudioArmOverride(dom.studioArmOverride.value);
-  });
-  dom.studioLegOverride?.addEventListener("change", () => {
-    if (dom.studioLegOverride.value) applyStudioLegOverride(dom.studioLegOverride.value);
   });
   dom.btnStudioUndo?.addEventListener("click", undoStudio);
   dom.btnStudioRedo?.addEventListener("click", redoStudio);

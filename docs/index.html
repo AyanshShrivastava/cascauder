@@ -203,12 +203,12 @@
           </div>
         </div>
 
-        <aside class="welcome-showcase-col" aria-label="Instant playable demos">
+        <aside class="welcome-showcase-col" aria-label="Kinetic rig architecture">
           <div class="showcase-panel">
             <div class="showcase-header">
               <div>
-                <h2 class="showcase-title">Instant 3D Physics Demos</h2>
-                <p class="showcase-sub">Launch a solved animation directly — no API key needed.</p>
+                <h2 class="showcase-title">Kinetic Rig Architecture</h2>
+                <p class="showcase-sub">Live 3D preview, physics solver, and .fbx export — no API key needed.</p>
               </div>
               <span class="showcase-fps tabular">60–120 FPS</span>
             </div>
@@ -256,32 +256,6 @@
                 <rect x="202" y="44" width="8" height="8" rx="1.5" transform="rotate(45 206 48)" fill="#6366f1" />
                 <rect x="348" y="130" width="8" height="8" rx="1.5" transform="rotate(45 352 134)" fill="#f59e0b" />
               </svg>
-            </div>
-
-            <div class="showcase-list">
-              <button class="showcase-item" type="button" data-demo-preset="martial_combo">
-                <div class="showcase-item-main">
-                  <strong>Martial Arts Spinning Knee &amp; Slam</strong>
-                  <span>Fighting · 3.0s · 120 FPS · Ground + Aerial + Hand IK</span>
-                </div>
-                <span class="showcase-go">Preview →</span>
-              </button>
-
-              <button class="showcase-item" type="button" data-demo-preset="superhero_landing">
-                <div class="showcase-item-main">
-                  <strong>Superhero One-Knee Ground Impact</strong>
-                  <span>Cinematic · 2.2s · 120 FPS · Asymmetric One-Hand Lock</span>
-                </div>
-                <span class="showcase-go">Preview →</span>
-              </button>
-
-              <button class="showcase-item" type="button" data-demo-preset="sword_leap">
-                <div class="showcase-item-main">
-                  <strong>Parkour Vault &amp; Double Air Kick</strong>
-                  <span>Energetic · 2.4s · 60 FPS · Parabolic Arc + Spin</span>
-                </div>
-                <span class="showcase-go">Preview →</span>
-              </button>
             </div>
           </div>
         </aside>
@@ -556,14 +530,6 @@
               <span class="sep" aria-hidden="true">·</span>
               <button id="btn-compose-connect-key" class="field-action-btn" type="button">Configure Gemini Key</button>
             </div>
-          </div>
-
-          <div class="prompt-starters" role="group" aria-label="Quick prompt examples">
-            <span class="starters-label">Try example:</span>
-            <button type="button" class="starter-btn" data-prompt-mood="fighting" data-prompt-dur="3.0s" data-prompt-fps="120" data-prompt-template="A 3-second martial arts fighting game combo. From 0.0s to 0.5s, the character drops into a deep, coiled crouch with arms pulled back for anticipation. From 0.5s to 1.2s, they explode upward into a high-flying spinning knee strike, twisting their torso mid-air at peak apex. From 1.2s to 2.0s, they transition mid-air by raising both clasped fists high above their head and plummeting downward with heavy gravity. From 2.0s to 2.3s, they slam both fists into the ground in a wide-legged landing stance, absorbing the heavy shock with a deep knee bend. From 2.3s to 3.0s, they smoothly recover back into a balanced, ready fighting stance.">Martial Arts Combo</button>
-            <button type="button" class="starter-btn" data-prompt-mood="cinematic" data-prompt-dur="2.2s" data-prompt-fps="120" data-prompt-template="Superhero landing from high altitude: plummet downward from 0.0s to 0.7s, slam down on one knee and one fist into the ground from 0.7s to 1.2s, hold the head rise from 1.2s to 1.6s, and stand tall into a hero stance by 2.2s.">Superhero Landing</button>
-            <button type="button" class="starter-btn" data-prompt-mood="energetic" data-prompt-dur="2.4s" data-prompt-fps="60" data-prompt-template="Sprint forward into a parkour vault from 0.0s to 1.0s, transition into a double kick mid-air from 1.0s to 1.7s, land in a forward roll tuck and recover to ready stance by 2.4s.">Parkour Vault &amp; Double Kick</button>
-            <button type="button" class="starter-btn" data-prompt-mood="fighting" data-prompt-dur="2.6s" data-prompt-fps="120" data-prompt-template="Two fighters face off. Attacker leaps and launches enemy high into the air at 0.7s, teleports behind enemy mid-air at 1.3s while summoning an earth dagger, and both descend with a finishing strike impact at 2.1s before landing by 2.6s.">Two-Fighter Air Launch</button>
           </div>
 
           <div id="compose-status" class="inline-notice hidden" role="status" aria-live="polite"></div>
@@ -1112,29 +1078,6 @@
                     </div>
                   </div>
                   <div id="studio-pose-list" class="studio-pose-list" role="listbox" aria-label="Studio key poses"></div>
-                </div>
-              </div>
-
-              <!-- 1-Click Pose Preset Library & Limb Overrides -->
-              <div class="stage-card studio-preset-card">
-                <div class="studio-preset-head">
-                  <span class="sidebar-label">Pose library (stamp onto selected key)</span>
-                  <div id="studio-preset-tabs" class="preset-tabs" role="tablist" aria-label="Pose preset categories"></div>
-                </div>
-                <div id="studio-preset-grid" class="preset-grid" aria-label="Pose presets"></div>
-                <div class="studio-override-row">
-                  <label class="ap-control">
-                    <span>Swap arms</span>
-                    <select id="studio-arm-override" class="select select-compact" aria-label="Override arm subpose">
-                      <option value="">Keep preset arms…</option>
-                    </select>
-                  </label>
-                  <label class="ap-control">
-                    <span>Swap legs</span>
-                    <select id="studio-leg-override" class="select select-compact" aria-label="Override leg subpose">
-                      <option value="">Keep preset legs…</option>
-                    </select>
-                  </label>
                 </div>
               </div>
 
