@@ -171,13 +171,13 @@ export function buildAgentMcpConfigs(baseUrl: string) {
     "/Users/ayansh/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP";
 
   const makeEntry = (
-    client: "antigravity" | "freebuff" | "copilot",
+    client: "antigravity" | "freebuff" | "copilot" | "stdio",
     includeStudio: boolean
   ) => {
     if (client === "antigravity") {
       return {
         mcpServers: {
-          "roblox-anim-previewer": {
+          cascauder: {
             url: `${clean}/mcp/antigravity`,
           },
           ...(includeStudio
@@ -194,7 +194,7 @@ export function buildAgentMcpConfigs(baseUrl: string) {
     if (client === "freebuff") {
       return {
         mcpServers: {
-          "roblox-anim-previewer": {
+          cascauder: {
             type: "http",
             url: `${clean}/mcp/freebuff`,
           },
@@ -211,9 +211,26 @@ export function buildAgentMcpConfigs(baseUrl: string) {
       };
     }
 
+    if (client === "stdio") {
+      return {
+        mcpServers: {
+          cascauder: {
+            command: "node",
+            args: [
+              "<PATH_TO_CASCAUDER>/dist/src/stdio-bridge.js",
+              "--url",
+              `${clean}/mcp`,
+              "--agent",
+              "antigravity",
+            ],
+          },
+        },
+      };
+    }
+
     return {
       servers: {
-        "roblox-anim-previewer": {
+        cascauder: {
           type: "http",
           url: `${clean}/mcp/copilot`,
         },
@@ -239,8 +256,8 @@ export function buildAgentMcpConfigs(baseUrl: string) {
         withStudio: makeEntry("antigravity", true),
       },
       freebuff: {
-        name: "Freebuff",
-        configPath: "~/.agents/mcp.json (or project .agents/mcp.json)",
+        name: "Cursor / Claude / Freebuff",
+        configPath: "~/.agents/mcp.json (or project .mcp.json)",
         withoutStudio: makeEntry("freebuff", false),
         withStudio: makeEntry("freebuff", true),
       },
@@ -250,6 +267,12 @@ export function buildAgentMcpConfigs(baseUrl: string) {
           "~/Library/Application Support/Code/User/mcp.json (or .vscode/mcp.json)",
         withoutStudio: makeEntry("copilot", false),
         withStudio: makeEntry("copilot", true),
+      },
+      stdio: {
+        name: "Stdio Bridge",
+        configPath: "For stdio-only MCP clients",
+        withoutStudio: makeEntry("stdio", false),
+        withStudio: makeEntry("stdio", false),
       },
     },
   };

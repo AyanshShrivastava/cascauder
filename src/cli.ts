@@ -10,7 +10,7 @@ const projectRoot = existsSync(resolve(__dirname, "..", "package.json"))
   : resolve(__dirname, "..", "..");
 
 function parseArgs(argv: string[]) {
-  let port = Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 3000);
+  let port = Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 8501);
   let host = process.env.ANIM_PREVIEWER_HOST ?? "0.0.0.0";
   let dataDir =
     process.env.ANIM_PREVIEWER_DATA ?? resolve(projectRoot, "data");
@@ -57,6 +57,7 @@ async function main() {
   console.log(`  MCP Antigravity: ${running.baseUrl}/mcp/antigravity`);
   console.log(`  MCP Freebuff   : ${running.baseUrl}/mcp/freebuff`);
   console.log(`  MCP Copilot    : ${running.baseUrl}/mcp/copilot`);
+  console.log(`  MCP Connections: ${running.baseUrl}/api/connections`);
   console.log(`  Studio Sync API: ${running.baseUrl}/api/studio-sync`);
   console.log(`  Data Directory : ${opts.dataDir}`);
   console.log("");

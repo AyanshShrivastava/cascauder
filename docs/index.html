@@ -85,6 +85,10 @@
       <nav class="topbar-nav" aria-label="Workspace navigation">
         <button id="nav-btn-compose" class="topbar-link" type="button">AI Prompt</button>
         <button id="nav-btn-studio" class="topbar-link" type="button">Pose Studio</button>
+        <button id="nav-btn-mcp" class="topbar-link topbar-link-mcp" type="button">
+          <span id="mcp-status-dot" class="mcp-dot" aria-hidden="true"></span>
+          <span>MCP</span>
+        </button>
         <button id="nav-btn-settings" class="topbar-link" type="button">Gemini Key</button>
       </nav>
 
@@ -174,7 +178,10 @@
               Pose Studio
             </button>
             <button id="btn-welcome-apikey" class="btn btn-ghost btn-lg" type="button">
-              Connect Gemini Key
+              Gemini Key
+            </button>
+            <button id="btn-welcome-mcp" class="btn btn-ghost btn-lg" type="button">
+              MCP Connect
             </button>
           </div>
 
@@ -348,6 +355,187 @@
     </main>
 
     <!-- ================================================================
+         SCREEN 4: MCP Agent Connection & JSON Config Hub
+         ================================================================ -->
+    <main id="screen-mcp" class="onboarding-screen mcp-screen hidden">
+      <div class="mcp-hub">
+        <div class="mcp-hero-head">
+          <div>
+            <div class="welcome-kicker">Model Context Protocol · Live Bridge &amp; JSON Import</div>
+            <h1 class="auth-title">MCP Agent Connection</h1>
+            <p class="auth-copy">
+              Connect AI agents (Google Antigravity, Cursor, Claude, Freebuff, VS Code Copilot) to create, physics-solve, inspect, and export R15 animations inside Cascauder.
+            </p>
+          </div>
+          <div class="mcp-hero-status">
+            <span id="mcp-conn-badge" class="mcp-badge mcp-badge-offline">
+              <span class="mcp-dot" aria-hidden="true"></span>
+              <span id="mcp-conn-badge-text">Disconnected</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="mcp-grid">
+          <!-- Left: Live Local Bridge Connection -->
+          <section class="mcp-card" aria-label="Live MCP bridge">
+            <div class="mcp-card-head">
+              <h2>Live Bridge Server</h2>
+              <span class="mcp-chip">Streamable HTTP + SSE</span>
+            </div>
+            <p class="mcp-card-desc">
+              GitHub Pages is static hosting, so the live MCP server runs locally on your machine (default <code>http://localhost:8501</code>). Both <code>localhost:8501</code> and this GitHub Pages app sync live when connected.
+            </p>
+
+            <div class="field">
+              <label class="field-label" for="mcp-server-url">Local Cascauder Server URL</label>
+              <div class="input-with-btn">
+                <input
+                  id="mcp-server-url"
+                  class="input mono-input"
+                  type="url"
+                  value="http://localhost:8501"
+                  placeholder="http://localhost:8501"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                <button id="btn-mcp-connect" class="btn btn-primary btn-sm" type="button">
+                  Connect
+                </button>
+              </div>
+            </div>
+
+            <div class="mcp-bridge-row">
+              <label class="ap-check">
+                <input id="mcp-auto-connect" type="checkbox" />
+                <span>Auto-connect on page load</span>
+              </label>
+              <div class="mcp-bridge-meta tabular">
+                <span id="mcp-session-count">0 active agent sessions</span>
+              </div>
+            </div>
+
+            <div class="mcp-btn-row">
+              <button id="btn-mcp-pull" class="btn btn-secondary btn-sm" type="button">
+                Pull from MCP
+              </button>
+              <button id="btn-mcp-push" class="btn btn-secondary btn-sm" type="button">
+                Push current animation
+              </button>
+              <button id="btn-mcp-open-studio" class="btn btn-ghost btn-sm" type="button">
+                Back to Studio
+              </button>
+            </div>
+
+            <div id="mcp-conn-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
+
+            <div class="mcp-divider"></div>
+
+            <div class="mcp-subhead">
+              <span>Start local MCP server</span>
+              <button id="btn-mcp-copy-cmd" class="field-action-btn" type="button">Copy command</button>
+            </div>
+            <pre class="mcp-code"><code id="mcp-start-cmd">git clone https://github.com/AyanshShrivastava/cascauder.git
+cd cascauder &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; npm start</code></pre>
+          </section>
+
+          <!-- Right: Copyable JSON Config Generator -->
+          <section class="mcp-card" aria-label="MCP JSON configuration">
+            <div class="mcp-card-head">
+              <h2>Agent JSON Config</h2>
+              <a class="field-action-btn" href="./mcp-config.json" target="_blank" rel="noopener noreferrer">mcp-config.json ↗</a>
+            </div>
+            <p class="mcp-card-desc">
+              Merge this JSON snippet into your AI client's MCP config file to let agents call Cascauder tools directly.
+            </p>
+
+            <div class="segmented mcp-client-tabs" role="tablist" aria-label="MCP client config format">
+              <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-mcp-client="antigravity">Antigravity</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-mcp-client="http">Cursor / Claude</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-mcp-client="copilot">VS Code</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-mcp-client="stdio">Stdio Bridge</button>
+            </div>
+
+            <div class="mcp-subhead">
+              <span id="mcp-config-path" class="mono-text">~/.gemini/config/mcp_config.json</span>
+              <div class="mcp-subhead-actions">
+                <button id="btn-mcp-copy-config" class="field-action-btn" type="button">Copy JSON</button>
+                <button id="btn-mcp-download-config" class="field-action-btn" type="button">Download</button>
+              </div>
+            </div>
+            <pre class="mcp-code mcp-code-json"><code id="mcp-config-code">{}</code></pre>
+          </section>
+        </div>
+
+        <!-- Bottom Row: Offline Agent JSON Import & Activity Log -->
+        <div class="mcp-grid">
+          <section class="mcp-card" aria-label="Import agent animation JSON">
+            <div class="mcp-card-head">
+              <h2>Offline Agent JSON Import</h2>
+              <span class="mcp-chip">No server needed</span>
+            </div>
+            <p class="mcp-card-desc">
+              Paste or upload an animation JSON created by any AI agent (supports full <code>keyframes</code> or sparse <code>blockingPoses</code> — solved automatically with AutoPhysics V5).
+            </p>
+
+            <textarea
+              id="mcp-json-input"
+              class="composer-textarea mono-input mcp-json-textarea"
+              rows="6"
+              placeholder='{"name":"Agent Backflip","duration":1.4,"loop":false,"blockingPoses":[...]}'
+              spellcheck="false"
+            ></textarea>
+
+            <div class="mcp-btn-row">
+              <button id="btn-mcp-import-json" class="btn btn-primary btn-sm" type="button">
+                Load into 3D Preview
+              </button>
+              <button id="btn-mcp-import-studio" class="btn btn-secondary btn-sm" type="button">
+                Edit in Pose Studio
+              </button>
+              <button id="btn-mcp-load-example" class="btn btn-ghost btn-sm" type="button">
+                Load example JSON
+              </button>
+              <label class="btn btn-ghost btn-sm mcp-file-label">
+                Upload .json
+                <input id="mcp-json-file" type="file" accept=".json,application/json" hidden />
+              </label>
+            </div>
+            <div id="mcp-import-notice" class="inline-notice hidden" role="status" aria-live="polite"></div>
+          </section>
+
+          <section class="mcp-card" aria-label="Available MCP tools and activity log">
+            <div class="mcp-card-head">
+              <h2>MCP Tools &amp; Activity</h2>
+              <span class="mcp-chip">11 tools</span>
+            </div>
+            <div class="mcp-tools-list">
+              <code>solve_physics_animation</code>
+              <code>sync_animation</code>
+              <code>get_contact_sheet</code>
+              <code>pause_and_inspect</code>
+              <code>set_playback</code>
+              <code>get_pose_at_timestamp</code>
+              <code>analyze_animation_physics</code>
+              <code>export_to_roblox_studio</code>
+              <code>get_animation_state</code>
+              <code>get_studio_config</code>
+              <code>update_studio_config</code>
+            </div>
+
+            <div class="mcp-divider"></div>
+            <div class="mcp-subhead">
+              <span>Live activity log</span>
+              <button id="btn-mcp-clear-log" class="field-action-btn" type="button">Clear</button>
+            </div>
+            <ul id="mcp-activity-log" class="mcp-activity-log">
+              <li class="mcp-log-empty">No MCP events yet. Connect to a local server or import JSON.</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- ================================================================
          SCREEN 3: Main AnimAi Studio Workspace
          ================================================================ -->
     <div id="screen-studio" class="studio-shell hidden">
@@ -399,6 +587,10 @@
           <button id="btn-sidebar-guides" class="sidebar-util-btn" type="button" aria-pressed="true">
             <span>Physics guides</span>
             <span id="guides-state" class="util-value">On</span>
+          </button>
+          <button id="btn-sidebar-mcp" class="sidebar-util-btn" type="button">
+            <span>MCP &amp; Agents</span>
+            <span id="sidebar-mcp-state" class="util-value">Offline</span>
           </button>
           <button id="btn-manage-key" class="sidebar-util-btn" type="button">
             <span>Gemini &amp; key</span>

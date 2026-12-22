@@ -216,15 +216,17 @@ test("Full MCP vision rendering, Studio sync, pause-and-inspect, and Studio conf
           antigravity: { withStudio: { mcpServers: Record<string, unknown> } };
           freebuff: { withStudio: { mcpServers: Record<string, unknown> } };
           copilot: { withStudio: { servers: Record<string, unknown> } };
+          stdio: { withoutStudio: { mcpServers: Record<string, unknown> } };
         };
       };
     };
     assert.match(connJson.syncScript, /game\.Workspace\.CombatRig/);
     assert.match(connJson.syncScript, /game\.ReplicatedStorage\.Animations\.HighKick/);
-    assert.ok(connJson.agentConfigs.clients.antigravity.withStudio.mcpServers["roblox-anim-previewer"]);
+    assert.ok(connJson.agentConfigs.clients.antigravity.withStudio.mcpServers["cascauder"]);
     assert.ok(connJson.agentConfigs.clients.antigravity.withStudio.mcpServers["Roblox_Studio"]);
-    assert.ok(connJson.agentConfigs.clients.freebuff.withStudio.mcpServers["roblox-anim-previewer"]);
-    assert.ok(connJson.agentConfigs.clients.copilot.withStudio.servers["roblox-anim-previewer"]);
+    assert.ok(connJson.agentConfigs.clients.freebuff.withStudio.mcpServers["cascauder"]);
+    assert.ok(connJson.agentConfigs.clients.copilot.withStudio.servers["cascauder"]);
+    assert.ok(connJson.agentConfigs.clients.stdio.withoutStudio.mcpServers["cascauder"]);
 
     // 6. Verify web UI assets serve locally with 200 OK
     const htmlRes = await fetch(`${server.baseUrl}/`);

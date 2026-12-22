@@ -78,14 +78,14 @@ export async function startPreviewerServer(
 ): Promise<RunningPreviewerServer> {
   const projectRoot = resolveProjectRoot();
   const requestedPort =
-    options.port ?? Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 3000);
+    options.port ?? Number(process.env.ANIM_PREVIEWER_PORT ?? process.env.PORT ?? 8501);
   const host = options.host ?? process.env.ANIM_PREVIEWER_HOST ?? "0.0.0.0";
   const dataDir =
     options.dataDir ??
     process.env.ANIM_PREVIEWER_DATA ??
     resolve(projectRoot, "data");
 
-  let activeBaseUrl = `http://localhost:${requestedPort || 3000}`;
+  let activeBaseUrl = `http://localhost:${requestedPort || 8501}`;
   const getBaseUrl = () => activeBaseUrl;
   const store = new PreviewerStore(dataDir, activeBaseUrl);
   const vision = new VisionRenderer(store, getBaseUrl);
@@ -101,6 +101,7 @@ export async function startPreviewerServer(
       return;
     }
     res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
     res.setHeader(
       "Access-Control-Allow-Methods",
       "GET, POST, PUT, PATCH, DELETE, OPTIONS"
@@ -126,8 +127,10 @@ export async function startPreviewerServer(
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
-      service: "roblox-anim-previewer",
+      service: "cascauder",
+      legacyService: "roblox-anim-previewer",
       baseUrl: getBaseUrl(),
+      mcpEndpoint: `${getBaseUrl()}/mcp`,
       status: store.getStatus(),
     });
   });

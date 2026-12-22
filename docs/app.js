@@ -24,12 +24,14 @@ import {
 } from "./engine/r15-rig.js";
 import {
   eulerDegToQuat,
+  normalizeAnimation,
   quatToEulerDeg,
   R15_PART_NAMES,
   samplePoseFast,
   wrapTimestamp,
 } from "./engine/easing.js";
 import {
+  analyzeAnimationPhysics,
   computeR15Kinematics,
   DEFAULT_PHYSICS_OPTIONS,
   solvePhysicsAnimation,
@@ -57,7 +59,39 @@ const API_KEY_STORAGE = "animai_gemini_api_key";
 const MODEL_STORAGE = "animai_gemini_model";
 const THEME_STORAGE = "animai_theme";
 const SESSIONS_STORAGE = "animai_saved_sessions_v1";
+const MCP_URL_STORAGE = "cascauder_mcp_server_url";
+const MCP_AUTO_STORAGE = "cascauder_mcp_auto_connect";
 const DEFAULT_MODEL = DEFAULT_FRONTEND_MODEL;
+
+function isLocalHostname() {
+  const h = window.location.hostname;
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+}
+
+function getDefaultMcpServerUrl() {
+  return isLocalHostname() ? window.location.origin : "http://localhost:8501";
+}
+
+function loadMcpServerUrl() {
+  try {
+    const saved = (localStorage.getItem(MCP_URL_STORAGE) || "").trim();
+    if (saved) return saved.replace(/\/+$/, "");
+  } catch {
+    // ignore storage errors
+  }
+  return getDefaultMcpServerUrl();
+}
+
+function loadMcpAutoConnect() {
+  try {
+    const saved = localStorage.getItem(MCP_AUTO_STORAGE);
+    if (saved === "true") return true;
+    if (saved === "false") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return isLocalHostname();
+}
 
 // Moods drive BOTH Gemini pose direction AND distinct real-world physics laws (weight, gravity, aerodynamics & mid-air control)
 const MOOD_PROFILES = {
@@ -278,6 +312,17 @@ const state = {
   recognition: null,
   listeningTarget: null, // "compose" | "refine" | null
   busy: false,
+
+  // MCP Bridge & JSON Hub
+  mcpServerUrl: loadMcpServerUrl(),
+  mcpAutoConnect: loadMcpAutoConnect(),
+  mcpStatus: "offline", // offline | connecting | online | error
+  mcpSessions: 0,
+  mcpClientTab: "antigravity",
+  mcpEventSource: null,
+  mcpActivityLog: [],
+  mcpLastAnimSignature: "",
+  mcpIgnoreNextEchoAt: 0,
 };
 
 /* ==========================================================================
@@ -292,7 +337,9 @@ const dom = {
   btnSidebarToggle: $("btn-sidebar-toggle"),
   navBtnCompose: $("nav-btn-compose"),
   navBtnStudio: $("nav-btn-studio"),
+  navBtnMcp: $("nav-btn-mcp"),
   navBtnSettings: $("nav-btn-settings"),
+  mcpStatusDot: $("mcp-status-dot"),
   sidebar: $("sidebar"),
   sidebarBackdrop: $("sidebar-backdrop"),
   btnThemeToggle: $("btn-theme-toggle"),
@@ -303,12 +350,43 @@ const dom = {
   // Screens
   screenWelcome: $("screen-welcome"),
   screenApiKey: $("screen-apikey"),
+  screenMcp: $("screen-mcp"),
   screenStudio: $("screen-studio"),
 
   // Welcome
   btnGetStarted: $("btn-get-started"),
   btnWelcomePoseStudio: $("btn-welcome-pose-studio"),
   btnWelcomeApiKey: $("btn-welcome-apikey"),
+  btnWelcomeMcp: $("btn-welcome-mcp"),
+
+  // MCP Hub
+  mcpConnBadge: $("mcp-conn-badge"),
+  mcpConnBadgeText: $("mcp-conn-badge-text"),
+  mcpServerUrl: $("mcp-server-url"),
+  btnMcpConnect: $("btn-mcp-connect"),
+  mcpAutoConnect: $("mcp-auto-connect"),
+  mcpSessionCount: $("mcp-session-count"),
+  btnMcpPull: $("btn-mcp-pull"),
+  btnMcpPush: $("btn-mcp-push"),
+  btnMcpOpenStudio: $("btn-mcp-open-studio"),
+  mcpConnNotice: $("mcp-conn-notice"),
+  mcpStartCmd: $("mcp-start-cmd"),
+  btnMcpCopyCmd: $("btn-mcp-copy-cmd"),
+  mcpClientTabs: Array.from(document.querySelectorAll("[data-mcp-client]")),
+  mcpConfigPath: $("mcp-config-path"),
+  mcpConfigCode: $("mcp-config-code"),
+  btnMcpCopyConfig: $("btn-mcp-copy-config"),
+  btnMcpDownloadConfig: $("btn-mcp-download-config"),
+  mcpJsonInput: $("mcp-json-input"),
+  btnMcpImportJson: $("btn-mcp-import-json"),
+  btnMcpImportStudio: $("btn-mcp-import-studio"),
+  btnMcpLoadExample: $("btn-mcp-load-example"),
+  mcpJsonFile: $("mcp-json-file"),
+  mcpImportNotice: $("mcp-import-notice"),
+  mcpActivityLog: $("mcp-activity-log"),
+  btnMcpClearLog: $("btn-mcp-clear-log"),
+  btnSidebarMcp: $("btn-sidebar-mcp"),
+  sidebarMcpState: $("sidebar-mcp-state"),
 
   // Model & BYOK Settings
   apikeyForm: $("apikey-form"),
@@ -1680,6 +1758,7 @@ function syncModeTabs() {
   const onStudioScreen = state.screen === "studio";
   dom.navBtnCompose?.classList.toggle("active", onStudioScreen && isComposeOrPreview);
   dom.navBtnStudio?.classList.toggle("active", onStudioScreen && isStudioView);
+  dom.navBtnMcp?.classList.toggle("active", state.screen === "mcp");
   dom.navBtnSettings?.classList.toggle("active", state.screen === "apikey");
 }
 
@@ -1687,10 +1766,14 @@ function setScreen(screen, { animate = true } = {}) {
   state.screen = screen;
   dom.screenWelcome.classList.toggle("hidden", screen !== "welcome");
   dom.screenApiKey.classList.toggle("hidden", screen !== "apikey");
+  dom.screenMcp?.classList.toggle("hidden", screen !== "mcp");
   dom.screenStudio.classList.toggle("hidden", screen !== "studio");
   dom.btnSidebarToggle.classList.toggle("hidden", screen !== "studio");
 
   syncModeTabs();
+  if (typeof window.scrollTo === "function") {
+    window.scrollTo(0, 0);
+  }
 
   if (screen === "welcome" && animate) triggerViewEnter(dom.screenWelcome);
   if (screen === "apikey") {
@@ -1699,6 +1782,14 @@ function setScreen(screen, { animate = true } = {}) {
     dom.apikeyError.classList.add("hidden");
     updateKeyBadges();
     triggerViewEnter(dom.screenApiKey);
+  }
+  if (screen === "mcp") {
+    if (dom.mcpServerUrl) dom.mcpServerUrl.value = state.mcpServerUrl;
+    if (dom.mcpAutoConnect) dom.mcpAutoConnect.checked = state.mcpAutoConnect;
+    renderMcpConfigPanel();
+    updateMcpStatusUI();
+    renderMcpActivityLog();
+    if (animate) triggerViewEnter(dom.screenMcp);
   }
   if (screen === "studio") {
     updateKeyBadges();
@@ -2802,6 +2893,11 @@ function bindEvents() {
     setScreen("studio");
     openStudioView();
   });
+  dom.navBtnMcp?.addEventListener("click", () => {
+    stopSpeech();
+    closeMobileSidebar();
+    setScreen("mcp");
+  });
   dom.navBtnSettings?.addEventListener("click", () => {
     stopSpeech();
     closeMobileSidebar();
@@ -2826,6 +2922,101 @@ function bindEvents() {
   });
   dom.btnWelcomeApiKey?.addEventListener("click", () => {
     setScreen("apikey");
+  });
+  dom.btnWelcomeMcp?.addEventListener("click", () => {
+    setScreen("mcp");
+  });
+
+  // MCP Hub bindings
+  dom.btnSidebarMcp?.addEventListener("click", () => {
+    closeMobileSidebar();
+    setScreen("mcp");
+  });
+  dom.btnMcpOpenStudio?.addEventListener("click", () => {
+    setScreen("studio");
+    if (state.solvedAnimation) openPreviewView();
+    else openComposeView();
+  });
+  dom.mcpServerUrl?.addEventListener("input", () => {
+    const cleaned = (dom.mcpServerUrl.value || "").trim().replace(/\/+$/, "");
+    state.mcpServerUrl = cleaned || getDefaultMcpServerUrl();
+    renderMcpConfigPanel();
+  });
+  dom.mcpServerUrl?.addEventListener("change", () => {
+    saveMcpServerUrl(dom.mcpServerUrl.value);
+    renderMcpConfigPanel();
+  });
+  dom.mcpAutoConnect?.addEventListener("change", () => {
+    state.mcpAutoConnect = Boolean(dom.mcpAutoConnect.checked);
+    try {
+      localStorage.setItem(MCP_AUTO_STORAGE, String(state.mcpAutoConnect));
+    } catch {
+      // ignore storage errors
+    }
+  });
+  dom.btnMcpConnect?.addEventListener("click", () => {
+    if (state.mcpStatus === "online" || state.mcpStatus === "connecting") {
+      disconnectMcpBridge(false);
+    } else {
+      saveMcpServerUrl(dom.mcpServerUrl?.value || state.mcpServerUrl);
+      connectMcpBridge({ silent: false });
+    }
+  });
+  dom.btnMcpPull?.addEventListener("click", pullLatestFromMcp);
+  dom.btnMcpPush?.addEventListener("click", pushCurrentAnimationToMcp);
+  dom.btnMcpCopyCmd?.addEventListener("click", async () => {
+    const ok = await copyTextSafe(dom.mcpStartCmd?.textContent || "");
+    showToast(ok ? "Copied server start command" : "Copy failed — select and copy manually");
+  });
+  dom.mcpClientTabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.mcpClientTab = btn.dataset.mcpClient || "antigravity";
+      renderMcpConfigPanel();
+    });
+  });
+  dom.btnMcpCopyConfig?.addEventListener("click", async () => {
+    const ok = await copyTextSafe(dom.mcpConfigCode?.textContent || "");
+    showToast(ok ? "Copied MCP JSON config" : "Copy failed — select and copy manually");
+  });
+  dom.btnMcpDownloadConfig?.addEventListener("click", () => {
+    const content = dom.mcpConfigCode?.textContent || "{}";
+    const filename =
+      state.mcpClientTab === "antigravity"
+        ? "mcp_config.json"
+        : state.mcpClientTab === "copilot"
+          ? "vscode-mcp.json"
+          : "mcp.json";
+    downloadBlob(filename, content + "\n", "application/json");
+    showToast(`Downloaded ${filename}`);
+  });
+  dom.btnMcpLoadExample?.addEventListener("click", () => {
+    if (dom.mcpJsonInput) {
+      dom.mcpJsonInput.value = JSON.stringify(EXAMPLE_AGENT_JSON, null, 2);
+      showNotice(dom.mcpImportNotice, "Loaded example 4-pose jump slash JSON. Click 'Load into 3D Preview' or 'Edit in Pose Studio'.", "ok");
+    }
+  });
+  dom.btnMcpImportJson?.addEventListener("click", () => {
+    importAgentJson(dom.mcpJsonInput?.value || "", "preview");
+  });
+  dom.btnMcpImportStudio?.addEventListener("click", () => {
+    importAgentJson(dom.mcpJsonInput?.value || "", "studio");
+  });
+  dom.mcpJsonFile?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (dom.mcpJsonInput) dom.mcpJsonInput.value = text;
+      importAgentJson(text, "preview");
+    } catch (err) {
+      showNotice(dom.mcpImportNotice, `Failed to read file: ${err.message}`, "error");
+    } finally {
+      e.target.value = "";
+    }
+  });
+  dom.btnMcpClearLog?.addEventListener("click", () => {
+    state.mcpActivityLog = [];
+    renderMcpActivityLog();
   });
 
   // BYOK Gemini API key & Model settings form
@@ -3516,6 +3707,580 @@ function animate(now) {
 }
 
 /* ==========================================================================
+   11b. MCP Live Bridge, Config Generator & Offline Agent JSON Import
+   ========================================================================== */
+
+const EXAMPLE_AGENT_JSON = {
+  name: "Agent Leap Slash",
+  duration: 1.4,
+  loop: false,
+  priority: "Action",
+  fps: 60,
+  blockingPoses: [
+    {
+      time: 0.0,
+      name: "Coil Wind-Up",
+      airborne: false,
+      contacts: { LeftFoot: true, RightFoot: true },
+      poses: [
+        { joint: "LowerTorso", position: [0, -0.45, 0.3], rotationDeg: [18, -32, 0] },
+        { joint: "UpperTorso", rotationDeg: [16, -24, 0] },
+        { joint: "Head", rotationDeg: [-14, 42, 0] },
+        { joint: "RightUpperArm", rotationDeg: [35, 18, 42] },
+        { joint: "RightLowerArm", rotationDeg: [48, 0, 0] },
+        { joint: "LeftUpperArm", rotationDeg: [-22, -12, -26] },
+        { joint: "LeftLowerArm", rotationDeg: [30, 0, 0] },
+        { joint: "RightUpperLeg", rotationDeg: [36, 0, 6] },
+        { joint: "RightLowerLeg", rotationDeg: [-58, 0, 0] },
+        { joint: "LeftUpperLeg", rotationDeg: [24, 0, -6] },
+        { joint: "LeftLowerLeg", rotationDeg: [-44, 0, 0] },
+      ],
+    },
+    {
+      time: 0.48,
+      name: "Airborne Apex",
+      airborne: true,
+      contacts: { LeftFoot: false, RightFoot: false },
+      poses: [
+        { joint: "LowerTorso", position: [0, 1.85, -0.7], rotationDeg: [-14, -40, -10] },
+        { joint: "UpperTorso", rotationDeg: [-18, -30, 0] },
+        { joint: "Head", rotationDeg: [18, 48, 0] },
+        { joint: "RightUpperArm", rotationDeg: [-135, 12, 32] },
+        { joint: "RightLowerArm", rotationDeg: [28, 0, 0] },
+        { joint: "LeftUpperArm", rotationDeg: [-38, 10, -28] },
+        { joint: "LeftLowerArm", rotationDeg: [42, 0, 0] },
+        { joint: "RightUpperLeg", rotationDeg: [48, 0, 8] },
+        { joint: "RightLowerLeg", rotationDeg: [-72, 0, 0] },
+        { joint: "LeftUpperLeg", rotationDeg: [-18, 0, -6] },
+        { joint: "LeftLowerLeg", rotationDeg: [-48, 0, 0] },
+      ],
+    },
+    {
+      time: 0.88,
+      name: "Strike Slam",
+      airborne: false,
+      contacts: { LeftFoot: true, RightFoot: true },
+      poses: [
+        { joint: "LowerTorso", position: [0, -0.35, -1.6], rotationDeg: [26, 38, 6] },
+        { joint: "UpperTorso", rotationDeg: [24, 28, -4] },
+        { joint: "Head", rotationDeg: [-22, -46, 0] },
+        { joint: "RightUpperArm", rotationDeg: [78, -34, -22] },
+        { joint: "RightLowerArm", rotationDeg: [18, 0, 0] },
+        { joint: "LeftUpperArm", rotationDeg: [-32, 18, -42] },
+        { joint: "LeftLowerArm", rotationDeg: [34, 0, 0] },
+        { joint: "RightUpperLeg", rotationDeg: [42, 0, 10] },
+        { joint: "RightLowerLeg", rotationDeg: [-52, 0, 0] },
+        { joint: "LeftUpperLeg", rotationDeg: [-28, 0, -8] },
+        { joint: "LeftLowerLeg", rotationDeg: [-32, 0, 0] },
+      ],
+    },
+    {
+      time: 1.4,
+      name: "Guard Recovery",
+      airborne: false,
+      contacts: { LeftFoot: true, RightFoot: true },
+      poses: [
+        { joint: "LowerTorso", position: [0, -0.05, -1.55], rotationDeg: [4, 12, 0] },
+        { joint: "UpperTorso", rotationDeg: [4, 8, 0] },
+        { joint: "Head", rotationDeg: [-4, -18, 0] },
+        { joint: "RightUpperArm", rotationDeg: [24, -10, 18] },
+        { joint: "RightLowerArm", rotationDeg: [42, 0, 0] },
+        { joint: "LeftUpperArm", rotationDeg: [18, 8, -16] },
+        { joint: "LeftLowerArm", rotationDeg: [36, 0, 0] },
+        { joint: "RightUpperLeg", rotationDeg: [10, 0, 4] },
+        { joint: "RightLowerLeg", rotationDeg: [-16, 0, 0] },
+        { joint: "LeftUpperLeg", rotationDeg: [-8, 0, -4] },
+        { joint: "LeftLowerLeg", rotationDeg: [-12, 0, 0] },
+      ],
+    },
+  ],
+};
+
+function saveMcpServerUrl(url) {
+  const cleaned = (url || "").trim().replace(/\/+$/, "") || getDefaultMcpServerUrl();
+  state.mcpServerUrl = cleaned;
+  try {
+    localStorage.setItem(MCP_URL_STORAGE, cleaned);
+  } catch {
+    // ignore storage errors
+  }
+  return cleaned;
+}
+
+function logMcpEvent(message, tone = "") {
+  const time = new Date().toLocaleTimeString([], { hour12: false });
+  state.mcpActivityLog.unshift({ time, message, tone });
+  state.mcpActivityLog = state.mcpActivityLog.slice(0, 25);
+  renderMcpActivityLog();
+}
+
+function renderMcpActivityLog() {
+  if (!dom.mcpActivityLog) return;
+  if (!state.mcpActivityLog.length) {
+    dom.mcpActivityLog.innerHTML = `<li class="mcp-log-empty">No MCP events yet. Connect to a local server or import JSON.</li>`;
+    return;
+  }
+  dom.mcpActivityLog.innerHTML = state.mcpActivityLog
+    .map((entry) => {
+      const cls = entry.tone === "ok" ? "mcp-log-ok" : entry.tone === "err" ? "mcp-log-err" : "";
+      return `<li class="${cls}">[${escapeHtml(entry.time)}] ${escapeHtml(entry.message)}</li>`;
+    })
+    .join("");
+}
+
+async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildMcpClientConfig(baseUrl, clientTab = state.mcpClientTab) {
+  const clean = (baseUrl || getDefaultMcpServerUrl()).replace(/\/+$/, "");
+  if (clientTab === "http") {
+    return {
+      path: "~/.agents/mcp.json (or project .mcp.json)",
+      config: {
+        mcpServers: {
+          cascauder: {
+            type: "http",
+            url: `${clean}/mcp/freebuff`,
+          },
+        },
+      },
+    };
+  }
+  if (clientTab === "copilot") {
+    return {
+      path: ".vscode/mcp.json (or VS Code User mcp.json)",
+      config: {
+        servers: {
+          cascauder: {
+            type: "http",
+            url: `${clean}/mcp/copilot`,
+          },
+        },
+      },
+    };
+  }
+  if (clientTab === "stdio") {
+    return {
+      path: "Stdio bridge config (requires built dist/src/stdio-bridge.js)",
+      config: {
+        mcpServers: {
+          cascauder: {
+            command: "node",
+            args: [
+              "<PATH_TO_CASCAUDER>/dist/src/stdio-bridge.js",
+              "--url",
+              `${clean}/mcp`,
+              "--agent",
+              "antigravity",
+            ],
+          },
+        },
+      },
+    };
+  }
+  return {
+    path: "~/.gemini/config/mcp_config.json",
+    config: {
+      mcpServers: {
+        cascauder: {
+          url: `${clean}/mcp/antigravity`,
+        },
+      },
+    },
+  };
+}
+
+function renderMcpConfigPanel() {
+  const { path, config } = buildMcpClientConfig(state.mcpServerUrl, state.mcpClientTab);
+  dom.mcpClientTabs.forEach((btn) => {
+    const active = (btn.dataset.mcpClient || "antigravity") === state.mcpClientTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  if (dom.mcpConfigPath) dom.mcpConfigPath.textContent = path;
+  if (dom.mcpConfigCode) dom.mcpConfigCode.textContent = JSON.stringify(config, null, 2);
+}
+
+function updateMcpStatusUI() {
+  const s = state.mcpStatus;
+  if (dom.mcpStatusDot) {
+    dom.mcpStatusDot.className = `mcp-dot ${s === "online" ? "online" : s === "connecting" ? "connecting" : s === "error" ? "error" : ""}`;
+  }
+  if (dom.mcpConnBadge) {
+    dom.mcpConnBadge.className = `mcp-badge mcp-badge-${s}`;
+    const badgeDot = dom.mcpConnBadge.querySelector(".mcp-dot");
+    if (badgeDot) {
+      badgeDot.className = `mcp-dot ${s === "online" ? "online" : s === "connecting" ? "connecting" : s === "error" ? "error" : ""}`;
+    }
+  }
+  if (dom.mcpConnBadgeText) {
+    dom.mcpConnBadgeText.textContent =
+      s === "online"
+        ? state.mcpSessions > 0
+          ? `Connected · ${state.mcpSessions} agent${state.mcpSessions === 1 ? "" : "s"}`
+          : "Connected · Ready"
+        : s === "connecting"
+          ? "Connecting…"
+          : s === "error"
+            ? "Connection failed"
+            : "Disconnected";
+  }
+  if (dom.btnMcpConnect) {
+    dom.btnMcpConnect.textContent = s === "online" || s === "connecting" ? "Disconnect" : "Connect";
+    dom.btnMcpConnect.classList.toggle("btn-secondary", s === "online");
+    dom.btnMcpConnect.classList.toggle("btn-primary", s !== "online");
+  }
+  if (dom.mcpSessionCount) {
+    dom.mcpSessionCount.textContent = `${state.mcpSessions} active agent session${state.mcpSessions === 1 ? "" : "s"}`;
+  }
+  if (dom.sidebarMcpState) {
+    dom.sidebarMcpState.textContent =
+      s === "online" ? (state.mcpSessions > 0 ? `${state.mcpSessions} Live` : "Live") : s === "connecting" ? "…" : "Offline";
+  }
+}
+
+function applyRemoteMcpState(payload, reason = "state", { forceOpenPreview = false } = {}) {
+  if (!payload || typeof payload !== "object") return;
+  if (typeof payload.status?.mcpServer?.activeSessions === "number") {
+    state.mcpSessions = payload.status.mcpServer.activeSessions;
+  }
+  updateMcpStatusUI();
+
+  if (reason === "playback_updated" && payload.playback) {
+    const pb = payload.playback;
+    if (typeof pb.playing === "boolean") state.playing = pb.playing;
+    if (typeof pb.currentTime === "number") state.currentTime = pb.currentTime;
+    if (typeof pb.speed === "number") setPlaybackSpeed(pb.speed);
+    if (pb.cameraPreset) {
+      state.cameraPreset = pb.cameraPreset;
+      dom.camBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === pb.cameraPreset));
+      if (camera && controls) applyCameraPreset(camera, controls, pb.cameraPreset, getCameraOptsForCurrentScene());
+    }
+    if (state.screen === "studio" && state.studioView === "preview") {
+      updateTransportUI();
+    }
+    logMcpEvent(`Playback updated (${pb.playing ? "playing" : "paused"} @ ${(pb.currentTime ?? 0).toFixed(2)}s, ${pb.cameraPreset || state.cameraPreset})`);
+    return;
+  }
+
+  const shouldLoadAnim =
+    forceOpenPreview ||
+    reason === "animation_synced" ||
+    reason === "physics_solved" ||
+    reason === "view_mode_changed";
+
+  if (!shouldLoadAnim || !payload.animation) return;
+
+  // Avoid echoing our own browser -> server push
+  if (reason === "animation_synced" && Date.now() - state.mcpIgnoreNextEchoAt < 2500) {
+    state.mcpIgnoreNextEchoAt = 0;
+    return;
+  }
+
+  try {
+    const anim = normalizeAnimation({
+      ...payload.animation,
+      keyframes: payload.animation.keyframes || [],
+    });
+    const rawAnim = payload.rawAnimation
+      ? normalizeAnimation({
+          ...payload.rawAnimation,
+          keyframes: payload.rawAnimation.keyframes || [],
+        })
+      : null;
+
+    state.solvedAnimation = anim;
+    state.rawAnimation = rawAnim;
+    state.physicsReport =
+      payload.physicsReport ||
+      analyzeAnimationPhysics(anim, payload.physicsParams?.fps || 30);
+    state.blockingPoses = rawAnim?.keyframes?.length >= 2 ? cloneStudioPosesList(rawAnim.keyframes) : null;
+    state.targetSolvedAnimation = null;
+    state.targetRawAnimation = null;
+    state.targetPhysicsReport = null;
+    state.targetBlockingPoses = null;
+    state.markers = [];
+    clearSummonedProps();
+    state.viewMode = payload.activeViewMode === "raw" && rawAnim ? "raw" : "physics";
+    state.loop = Boolean(anim.loop);
+    state.currentTime = typeof payload.playback?.currentTime === "number" ? payload.playback.currentTime : 0;
+    state.playing = payload.playback?.playing !== false;
+    state.savedForCurrent = false;
+    state.activeSessionId = null;
+
+    if (forceOpenPreview || state.screen === "studio" || reason === "physics_solved" || reason === "animation_synced") {
+      setScreen("studio");
+      openPreviewView();
+    } else if (state.studioView === "preview") {
+      syncPreviewUI();
+    }
+
+    const msg = `Synced "${anim.name}" (${anim.keyframes.length}f, ${anim.duration.toFixed(2)}s)`;
+    logMcpEvent(msg, "ok");
+    showToast(`MCP: ${msg}`);
+  } catch (err) {
+    logMcpEvent(`Failed to apply animation: ${err.message}`, "err");
+  }
+}
+
+function disconnectMcpBridge(silent = false) {
+  if (state.mcpEventSource) {
+    try {
+      state.mcpEventSource.close();
+    } catch {
+      // ignore
+    }
+    state.mcpEventSource = null;
+  }
+  state.mcpStatus = "offline";
+  state.mcpSessions = 0;
+  updateMcpStatusUI();
+  if (!silent) {
+    showNotice(dom.mcpConnNotice, "Disconnected from MCP bridge.", "");
+    logMcpEvent("Disconnected from bridge");
+  }
+}
+
+async function connectMcpBridge({ silent = false } = {}) {
+  disconnectMcpBridge(true);
+  const baseUrl = state.mcpServerUrl.replace(/\/+$/, "");
+  state.mcpStatus = "connecting";
+  updateMcpStatusUI();
+  if (!silent) {
+    showNotice(dom.mcpConnNotice, `Checking ${baseUrl}/api/health…`, "");
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch(`${baseUrl}/api/health`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const health = await res.json();
+
+    const es = new EventSource(`${baseUrl}/api/events?client=interactive`);
+    state.mcpEventSource = es;
+
+    es.addEventListener("state", (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        state.mcpStatus = "online";
+        state.mcpSessions = data.status?.mcpServer?.activeSessions ?? health.status?.mcpServer?.activeSessions ?? 0;
+        updateMcpStatusUI();
+        logMcpEvent(`Connected to ${baseUrl} (${state.mcpSessions} active agent session${state.mcpSessions === 1 ? "" : "s"})`, "ok");
+        if (!silent) {
+          showNotice(dom.mcpConnNotice, `Connected live to ${baseUrl}. AI agents can push animations here via ${baseUrl}/mcp/antigravity.`, "ok");
+        }
+      } catch (err) {
+        logMcpEvent(`Invalid SSE state payload: ${err.message}`, "err");
+      }
+    });
+
+    es.addEventListener("update", (evt) => {
+      try {
+        const packet = JSON.parse(evt.data);
+        applyRemoteMcpState(packet.state, packet.reason);
+      } catch (err) {
+        logMcpEvent(`Invalid SSE update payload: ${err.message}`, "err");
+      }
+    });
+
+    es.onerror = () => {
+      if (state.mcpEventSource !== es) return;
+      state.mcpStatus = "error";
+      updateMcpStatusUI();
+      if (!silent) {
+        showNotice(dom.mcpConnNotice, `Lost connection to ${baseUrl}. Make sure the local server is running (npm start).`, "warn");
+      }
+    };
+  } catch (err) {
+    state.mcpStatus = "error";
+    state.mcpSessions = 0;
+    updateMcpStatusUI();
+    if (!silent) {
+      showNotice(
+        dom.mcpConnNotice,
+        `Could not reach ${baseUrl} (${err.name === "AbortError" ? "timeout" : err.message}). Run "npm start" locally, or use Offline Agent JSON Import below.`,
+        "warn"
+      );
+      logMcpEvent(`Connect failed for ${baseUrl}: ${err.message}`, "err");
+    }
+  }
+}
+
+async function pullLatestFromMcp() {
+  const baseUrl = state.mcpServerUrl.replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${baseUrl}/api/state`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.mcpStatus = "online";
+    applyRemoteMcpState(data, "manual_pull", { forceOpenPreview: true });
+    showNotice(dom.mcpConnNotice, `Pulled "${data.animation?.name || "animation"}" from ${baseUrl}.`, "ok");
+  } catch (err) {
+    showNotice(dom.mcpConnNotice, `Could not pull from ${baseUrl}: ${err.message}`, "error");
+    logMcpEvent(`Pull failed: ${err.message}`, "err");
+  }
+}
+
+async function pushCurrentAnimationToMcp() {
+  const anim = state.solvedAnimation || state.studioSolvedAnim;
+  if (!anim) {
+    showNotice(dom.mcpConnNotice, "Create or load an animation first before pushing to MCP.", "warn");
+    return;
+  }
+  const baseUrl = state.mcpServerUrl.replace(/\/+$/, "");
+  try {
+    state.mcpIgnoreNextEchoAt = Date.now();
+    const res = await fetch(`${baseUrl}/api/studio-sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: anim.name,
+        duration: anim.duration,
+        loop: anim.loop,
+        priority: anim.priority || "Action",
+        source: anim.source || "Cascauder Web Studio",
+        origin: "studio",
+        keyframes: anim.keyframes,
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok || !out.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    showNotice(dom.mcpConnNotice, `Pushed "${anim.name}" (${anim.keyframes.length}f) to ${baseUrl}. Agents can inspect it with get_contact_sheet / pause_and_inspect.`, "ok");
+    logMcpEvent(`Pushed "${anim.name}" to MCP server`, "ok");
+    showToast("Pushed animation to MCP server");
+  } catch (err) {
+    state.mcpIgnoreNextEchoAt = 0;
+    showNotice(dom.mcpConnNotice, `Push failed (${baseUrl}): ${err.message}`, "error");
+    logMcpEvent(`Push failed: ${err.message}`, "err");
+  }
+}
+
+function importAgentJson(rawText, destination = "preview") {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) {
+    showNotice(dom.mcpImportNotice, "Paste an animation JSON payload or click 'Load example JSON' first.", "warn");
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    showNotice(dom.mcpImportNotice, `Invalid JSON: ${err.message}`, "error");
+    return;
+  }
+
+  const name = String(parsed.name || "Agent Animation").slice(0, 64);
+  const rawList = Array.isArray(parsed.blockingPoses)
+    ? parsed.blockingPoses
+    : Array.isArray(parsed.blocking_poses)
+      ? parsed.blocking_poses
+      : null;
+  const kfList = Array.isArray(parsed.keyframes) ? parsed.keyframes : null;
+
+  try {
+    if (rawList && rawList.length >= 2) {
+      const maxT = rawList.reduce((m, k) => Math.max(m, Number(k.time) || 0), 0.5);
+      const duration = Math.max(0.25, Math.min(10, Number(parsed.duration) || maxT));
+      const sanitized = sanitizeBlockingPoses(rawList, duration);
+      if (destination === "studio") {
+        if (dom.studioAnimName) dom.studioAnimName.value = name;
+        setScreen("studio");
+        openStudioView(sanitized);
+        logMcpEvent(`Imported "${name}" (${sanitized.length} blocking poses) into Pose Studio`, "ok");
+        showToast(`Loaded "${name}" in Pose Studio`);
+        return;
+      }
+      runPhysicsSolve({
+        name,
+        duration,
+        loop: Boolean(parsed.loop),
+        mood: MOOD_PROFILES[parsed.mood] ? parsed.mood : state.mood,
+        blockingPoses: sanitized,
+        markers: Array.isArray(parsed.markers) ? sanitizeMarkers(parsed.markers, duration) : [],
+        source: parsed.source || "MCP Agent JSON + AutoPhysics V5",
+        fps: Number(parsed.fps) || state.currentFps || 60,
+      });
+      setScreen("studio");
+      openPreviewView();
+      logMcpEvent(`Imported & solved "${name}" (${sanitized.length} blocking poses)`, "ok");
+      showNotice(dom.mcpImportNotice, `Imported and solved "${name}"!`, "ok");
+      showToast(`Loaded "${name}" in 3D Preview`);
+      return;
+    }
+
+    if (kfList && kfList.length >= 1) {
+      const anim = normalizeAnimation({
+        id: `agent-json-${Date.now()}`,
+        name,
+        duration: Number(parsed.duration) || undefined,
+        loop: Boolean(parsed.loop),
+        priority: parsed.priority || "Action",
+        source: parsed.source || "MCP Agent JSON",
+        keyframes: kfList,
+      });
+      if (destination === "studio" && kfList.length >= 2) {
+        if (dom.studioAnimName) dom.studioAnimName.value = name;
+        setScreen("studio");
+        openStudioView(anim.keyframes);
+        logMcpEvent(`Imported "${name}" (${anim.keyframes.length} keyframes) into Pose Studio`, "ok");
+        showToast(`Loaded "${name}" in Pose Studio`);
+        return;
+      }
+      state.solvedAnimation = anim;
+      state.rawAnimation = null;
+      state.physicsReport = analyzeAnimationPhysics(anim, Number(parsed.fps) || 60);
+      state.blockingPoses = anim.keyframes.length >= 2 ? cloneStudioPosesList(anim.keyframes) : null;
+      state.targetSolvedAnimation = null;
+      state.targetRawAnimation = null;
+      state.targetPhysicsReport = null;
+      state.targetBlockingPoses = null;
+      state.markers = Array.isArray(parsed.markers) ? sanitizeMarkers(parsed.markers, anim.duration) : [];
+      clearSummonedProps();
+      state.viewMode = "physics";
+      state.currentTime = 0;
+      state.playing = true;
+      state.loop = Boolean(anim.loop);
+      state.savedForCurrent = false;
+      state.activeSessionId = null;
+      setScreen("studio");
+      openPreviewView();
+      logMcpEvent(`Imported "${name}" (${anim.keyframes.length} keyframes)`, "ok");
+      showNotice(dom.mcpImportNotice, `Imported "${name}" into 3D Preview!`, "ok");
+      showToast(`Loaded "${name}" in 3D Preview`);
+      return;
+    }
+
+    showNotice(dom.mcpImportNotice, "JSON must include either 'blockingPoses' (2+ poses) or 'keyframes' (1+ keyframes).", "warn");
+  } catch (err) {
+    showNotice(dom.mcpImportNotice, `Failed to import animation JSON: ${err.message}`, "error");
+    logMcpEvent(`JSON import error: ${err.message}`, "err");
+  }
+}
+
+/* ==========================================================================
    12. Bootstrap
    ========================================================================== */
 
@@ -3524,6 +4289,13 @@ bindEvents();
 updateKeyBadges();
 updateDurationPreview();
 renderMoodPhysicsInfo(state.mood);
+renderMcpConfigPanel();
+updateMcpStatusUI();
+renderMcpActivityLog();
 setScreen("welcome", { animate: false });
+
+if (state.mcpAutoConnect) {
+  connectMcpBridge({ silent: true });
+}
 
 requestAnimationFrame(animate);
