@@ -275,11 +275,19 @@
     <main id="screen-apikey" class="onboarding-screen hidden">
       <div class="auth-card">
         <div class="auth-header">
-          <h1 class="auth-title">Gemini Browser Connection</h1>
+          <h1 class="auth-title">AI Connection (Optional)</h1>
           <p class="auth-copy">
-            AnimAi runs 100% in your browser with no backend server. Enter your own Gemini API key to generate with AI, or skip and use the built-in physics choreographer and Pose Studio offline.
+            No Gemini API key is required. You can <strong>connect an AI agent via MCP link</strong> (Antigravity, Freebuff, Copilot) to generate, inspect, and fix animations directly — or optionally enter a Gemini API key for standalone browser generation, or skip to use the offline physics choreographer.
           </p>
         </div>
+
+        <button
+          id="btn-apikey-to-mcp"
+          class="btn btn-secondary btn-full"
+          type="button"
+        >
+          Connect an AI Agent via MCP Link (No API Key Needed) →
+        </button>
 
         <a
           class="key-link-row"

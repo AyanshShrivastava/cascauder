@@ -397,6 +397,7 @@ const dom = {
   apikeyError: $("apikey-error"),
   btnSaveApiKey: $("btn-save-apikey"),
   btnSkipApiKey: $("btn-skip-apikey"),
+  btnApiKeyToMcp: $("btn-apikey-to-mcp"),
   btnClearApiKey: $("btn-clear-apikey"),
 
   // Sidebar
@@ -2924,6 +2925,9 @@ function bindEvents() {
     setScreen("apikey");
   });
   dom.btnWelcomeMcp?.addEventListener("click", () => {
+    setScreen("mcp");
+  });
+  dom.btnApiKeyToMcp?.addEventListener("click", () => {
     setScreen("mcp");
   });
 
