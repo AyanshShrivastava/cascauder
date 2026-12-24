@@ -305,7 +305,13 @@ export function normalizePose(input: PoseInput): NormalizedPose {
   let rotationDeg: [number, number, number];
 
   if (input.quaternion) {
-    quaternion = normalizeQuat(input.quaternion);
+    const q: [number, number, number, number] = [
+      input.quaternion[0],
+      input.quaternion[1],
+      input.quaternion[2],
+      input.quaternion[3],
+    ];
+    quaternion = normalizeQuat(q);
     rotationDeg = quatToEulerDeg(quaternion);
   } else if (input.rotationRad) {
     const deg: [number, number, number] = [

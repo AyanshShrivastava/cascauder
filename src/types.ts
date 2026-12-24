@@ -39,10 +39,10 @@ export type ContactPins = z.infer<typeof ContactPinSchema>;
 
 export const PoseInputSchema = z.object({
   joint: z.string().min(1),
-  position: z.tuple([z.number(), z.number(), z.number()]).optional(),
-  rotationDeg: z.tuple([z.number(), z.number(), z.number()]).optional(),
-  rotationRad: z.tuple([z.number(), z.number(), z.number()]).optional(),
-  quaternion: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  position: z.array(z.number()).length(3).optional(),
+  rotationDeg: z.array(z.number()).length(3).optional(),
+  rotationRad: z.array(z.number()).length(3).optional(),
+  quaternion: z.array(z.number()).length(4).optional(),
   eulerOrder: z.enum(["XYZ", "YXZ"]).optional(),
   easingStyle: EasingStyleSchema.optional(),
   easingDirection: EasingDirectionSchema.optional(),
