@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import express, { type Request, type Response, type Router } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -18,6 +21,74 @@ import {
   PhysicsOptionsSchema,
 } from "./types.js";
 import type { VisionRenderer } from "./vision-renderer.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+let sessionGeminiApiKey = "";
+
+function resolveActiveGeminiKey(overrideKey?: string): {
+  key: string;
+  source: "override" | "session" | "env" | "none";
+} {
+  const override = (overrideKey ?? "").trim();
+  if (override) return { key: override, source: "override" };
+  if (sessionGeminiApiKey) return { key: sessionGeminiApiKey, source: "session" };
+  const envKey = (process.env.GEMINI_API_KEY ?? "").trim();
+  if (envKey) return { key: envKey, source: "env" };
+  return { key: "", source: "none" };
+}
+
+function resolveProjectRoot(): string {
+  if (existsSync(resolve(__dirname, "..", "package.json"))) {
+    return resolve(__dirname, "..");
+  }
+  return resolve(__dirname, "..", "..");
+}
+
+interface GeminiClientModule {
+  DEFAULT_FRONTEND_MODEL: string;
+  autoDirectDirect: (args: {
+    apiKey: string;
+    prompt: string;
+    model?: string;
+  }) => Promise<{
+    config: {
+      mood: string;
+      duration: number;
+      fps: number;
+      loop: boolean;
+      reasoning?: string;
+      physics?: Record<string, unknown>;
+    };
+    model: string;
+    offline?: boolean;
+  }>;
+  draftPosesDirect: (args: {
+    apiKey: string;
+    prompt: string;
+    moodLabel: string;
+    moodHint: string;
+    duration: number;
+    model?: string;
+    physicsOptions?: Record<string, unknown>;
+    onToolStatus?: (name: string) => void;
+  }) => Promise<{
+    rawJsonText: string;
+    model: string;
+    toolCallsUsed: string[];
+    compiledFromBeats?: boolean;
+    offline?: boolean;
+  }>;
+}
+
+let cachedGeminiClient: GeminiClientModule | null = null;
+async function loadGeminiClient(): Promise<GeminiClientModule> {
+  if (cachedGeminiClient) return cachedGeminiClient;
+  const clientPath = resolve(resolveProjectRoot(), "docs", "engine", "gemini-client.js");
+  cachedGeminiClient = (await import(
+    pathToFileURL(clientPath).href
+  )) as GeminiClientModule;
+  return cachedGeminiClient;
+}
 
 function jsonText(data: unknown, isError = false) {
   return {
@@ -621,6 +692,211 @@ export function createVisionMcpServer(
           ? { rbxmxXml: generateRbxmxXml(anim) }
           : {}),
       });
+    }
+  );
+
+  server.registerTool(
+    "set_gemini_api_key",
+    {
+      title: "Configure Gemini API Key for This Server Session",
+      description:
+        "Save a Gemini API key in server memory (never written to disk, never echoed back) so generate_animation_from_prompt can turn plain-English descriptions into physics-solved R15 animations via Gemini. Pass clear=true to remove it.",
+      inputSchema: {
+        api_key: z
+          .string()
+          .optional()
+          .describe("Your Google AI Studio Gemini API key. Kept in memory only."),
+        clear: z
+          .boolean()
+          .optional()
+          .describe("If true, clears the in-memory session Gemini API key."),
+      },
+    },
+    async (args) => {
+      if (args.clear) {
+        sessionGeminiApiKey = "";
+      } else if (typeof args.api_key === "string" && args.api_key.trim()) {
+        sessionGeminiApiKey = args.api_key.trim();
+      }
+      const active = resolveActiveGeminiKey();
+      return jsonText({
+        ok: true,
+        configured: Boolean(active.key),
+        source: active.source,
+        message: active.key
+          ? `Gemini API key is ready (source: ${active.source}). You can now call generate_animation_from_prompt with just a description.`
+          : "No Gemini API key configured. generate_animation_from_prompt will use Cascauder's built-in offline choreographer.",
+      });
+    }
+  );
+
+  server.registerTool(
+    "generate_animation_from_prompt",
+    {
+      title: "Generate Physics-Solved R15 Animation From a Description",
+      description:
+        "Describe an animation in plain English and Cascauder generates it for you — running AutoDirect + Neuro-Symbolic Beat Sheet + Pose Compiler + Prompt Critic + Biomechanical Safety Repair + AutoPhysics solver, then updating the live 3D viewer immediately. Uses your configured Gemini API key (from set_gemini_api_key, GEMINI_API_KEY env, or optional api_key arg) when present; otherwise falls back automatically to Cascauder's built-in offline choreographer. After calling this, call get_contact_sheet to visually inspect the result before exporting.",
+      inputSchema: {
+        prompt: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe("Plain-English animation description, e.g. 'a spinning jump kick into a wide ground fist slam'."),
+        duration: z
+          .number()
+          .min(0.4)
+          .max(10.0)
+          .optional()
+          .describe("Optional duration in seconds (0.4-10.0). If omitted, AutoDirect chooses it automatically."),
+        mood: z
+          .enum(["general", "fighting", "soft", "energetic", "stealth", "cinematic"])
+          .optional()
+          .describe("Optional feel/mood preset. If omitted, AutoDirect chooses it automatically."),
+        model: z
+          .string()
+          .optional()
+          .describe("Optional Gemini model ID (default: gemini-2.5-flash)."),
+        api_key: z
+          .string()
+          .optional()
+          .describe("Optional one-time Gemini API key override (kept out of logs and never saved to disk)."),
+        fps: z
+          .number()
+          .int()
+          .min(12)
+          .max(60)
+          .optional()
+          .describe("Optional physics bake FPS (12-60)."),
+        bake_mode: BakeModeSchema.optional().describe("Keyframe bake mode: 'dense' (default) or 'reduced' (smart CubicV2)."),
+      },
+    },
+    async (args) => {
+      try {
+        const geminiClient = await loadGeminiClient();
+        const activeKey = resolveActiveGeminiKey(args.api_key);
+        const auto = await geminiClient.autoDirectDirect({
+          apiKey: activeKey.key,
+          prompt: args.prompt,
+          model: args.model,
+        });
+
+        const moodKey = args.mood ?? auto.config.mood ?? "general";
+        const moodHints: Record<string, string> = {
+          general: "balanced natural human motion",
+          fighting: "snappy martial arts impact, crisp anticipation and heavy follow-through",
+          soft: "gentle relaxed arcs and smooth damping",
+          energetic: "high-energy bouncy arcs and lively overshoot",
+          stealth: "low coiled center of gravity, controlled quiet footwork",
+          cinematic: "dramatic silhouettes, clear holds and sweeping arcs",
+        };
+        const duration = args.duration ?? auto.config.duration ?? 1.8;
+        const fps = Math.max(12, Math.min(60, args.fps ?? Math.min(60, auto.config.fps ?? 30)));
+        const bakeMode = args.bake_mode ?? "dense";
+
+        const draft = await geminiClient.draftPosesDirect({
+          apiKey: activeKey.key,
+          prompt: args.prompt,
+          moodLabel: moodKey.charAt(0).toUpperCase() + moodKey.slice(1),
+          moodHint: moodHints[moodKey] ?? moodHints.general,
+          duration,
+          model: args.model ?? geminiClient.DEFAULT_FRONTEND_MODEL,
+          physicsOptions: auto.config.physics ?? {},
+        });
+
+        const rawText = String(draft.rawJsonText || "")
+          .trim()
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        const parsed = JSON.parse(rawText) as {
+          name?: string;
+          loop?: boolean;
+          blockingPoses?: Array<Record<string, unknown>>;
+          markers?: Array<Record<string, unknown>>;
+        };
+
+        if (!Array.isArray(parsed.blockingPoses) || parsed.blockingPoses.length < 2) {
+          return jsonText(
+            { ok: false, error: "Generator returned fewer than 2 valid blocking poses." },
+            true
+          );
+        }
+
+        const sanitizedPoses = parsed.blockingPoses.map((kf) => ({
+          time: Math.max(0, Number(kf.time ?? 0)),
+          name: typeof kf.name === "string" ? kf.name : undefined,
+          airborne: typeof kf.airborne === "boolean" ? kf.airborne : undefined,
+          contacts:
+            kf.contacts && typeof kf.contacts === "object"
+              ? (kf.contacts as {
+                  LeftFoot?: boolean;
+                  RightFoot?: boolean;
+                  LeftHand?: boolean;
+                  RightHand?: boolean;
+                })
+              : undefined,
+          poses: Array.isArray(kf.poses)
+            ? kf.poses.map((p: Record<string, unknown>) => ({
+                joint: String(p.joint),
+                ...(Array.isArray(p.position) && p.position.length === 3
+                  ? { position: p.position.map(Number) }
+                  : {}),
+                ...(Array.isArray(p.rotationDeg) && p.rotationDeg.length === 3
+                  ? { rotationDeg: p.rotationDeg.map(Number) }
+                  : {}),
+                ...(Array.isArray(p.quaternion) && p.quaternion.length === 4
+                  ? { quaternion: p.quaternion.map(Number) }
+                  : {}),
+              }))
+            : [],
+        }));
+
+        const solved = store.solvePhysics(
+          {
+            name: parsed.name || "AI_Generated_Animation",
+            duration,
+            loop: Boolean(parsed.loop ?? auto.config.loop),
+            priority: "Action",
+            source: draft.offline
+              ? "Built-in Choreographer (MCP Prompt)"
+              : `Gemini (${draft.model}) via MCP Prompt`,
+            fps,
+            bakeMode,
+            blockingPoses: sanitizedPoses,
+          },
+          defaultAgentId ?? "mcp-agent"
+        );
+
+        return jsonText({
+          ok: true,
+          mode: draft.offline ? "built-in-offline" : "gemini",
+          model: draft.model,
+          keySource: activeKey.source,
+          compiledFromBeats: Boolean(draft.compiledFromBeats),
+          toolSteps: draft.toolCallsUsed,
+          autoDirection: {
+            mood: moodKey,
+            duration,
+            fps,
+            loop: Boolean(parsed.loop ?? auto.config.loop),
+            reasoning: auto.config.reasoning ?? "",
+          },
+          animation: {
+            id: solved.animation.id,
+            name: solved.animation.name,
+            duration: solved.animation.duration,
+            loop: solved.animation.loop,
+            keyframeCount: solved.animation.keyframes.length,
+            blockingPoseCount: sanitizedPoses.length,
+          },
+          physicsReport: solved.physicsReport,
+          nextStep:
+            "Call get_contact_sheet to visually inspect the generated animation before calling export_to_roblox_studio.",
+        });
+      } catch (err) {
+        return jsonText({ ok: false, error: (err as Error).message }, true);
+      }
     }
   );
 
