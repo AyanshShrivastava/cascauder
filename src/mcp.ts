@@ -69,6 +69,9 @@ interface GeminiClientModule {
     moodHint: string;
     duration: number;
     model?: string;
+    existingPoses?: unknown;
+    existingTargetPoses?: unknown;
+    existingMarkers?: unknown;
     physicsOptions?: Record<string, unknown>;
     onToolStatus?: (name: string) => void;
   }) => Promise<{
@@ -892,7 +895,239 @@ export function createVisionMcpServer(
           },
           physicsReport: solved.physicsReport,
           nextStep:
-            "Call get_contact_sheet to visually inspect the generated animation before calling export_to_roblox_studio.",
+            "Call get_contact_sheet to visually inspect the generated animation. If anything needs fixing, call polish_animation with feedback before exporting with export_to_roblox_studio.",
+        });
+      } catch (err) {
+        return jsonText({ ok: false, error: (err as Error).message }, true);
+      }
+    }
+  );
+
+  server.registerTool(
+    "polish_animation",
+    {
+      title: "Polish & Refine the Current R15 Animation",
+      description:
+        "Take the currently loaded/generated animation and polish it from plain-English feedback (e.g. 'make the crouch deeper, fix floating feet, exaggerate the follow-through'). Uses Gemini pose refinement with tool-calling when a Gemini API key is configured; otherwise runs Cascauder's deterministic prompt critic + biomechanical safety repair + floor-seating pass offline. Re-solves physics and updates the live 3D viewer immediately.",
+      inputSchema: {
+        feedback: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe("What to polish or fix, e.g. 'deeper landing crouch, stronger torso twist, lock feet tighter'."),
+        mood: z
+          .enum(["general", "fighting", "soft", "energetic", "stealth", "cinematic"])
+          .optional()
+          .describe("Optional mood override for the polish pass."),
+        model: z
+          .string()
+          .optional()
+          .describe("Optional Gemini model ID (default: gemini-2.5-flash)."),
+        api_key: z
+          .string()
+          .optional()
+          .describe("Optional one-time Gemini API key override (kept out of logs and never saved to disk)."),
+        fps: z
+          .number()
+          .int()
+          .min(12)
+          .max(60)
+          .optional()
+          .describe("Optional physics bake FPS (12-60)."),
+        bake_mode: BakeModeSchema.optional().describe("Keyframe bake mode: 'dense' (default) or 'reduced' (smart CubicV2)."),
+      },
+    },
+    async (args) => {
+      try {
+        const currentRaw = store.getRawAnimation();
+        const currentAnim = store.getAnimation();
+        const sourceAnim =
+          currentRaw && currentRaw.keyframes.length >= 2
+            ? currentRaw
+            : currentAnim;
+
+        if (!sourceAnim || sourceAnim.keyframes.length < 2) {
+          return jsonText(
+            {
+              ok: false,
+              error:
+                "No animation loaded yet. Call generate_animation_from_prompt or solve_physics_animation first.",
+            },
+            true
+          );
+        }
+
+        const existingPoses = sourceAnim.keyframes.map((kf) => ({
+          time: kf.time,
+          name: kf.name,
+          ...(kf.airborne !== undefined ? { airborne: kf.airborne } : {}),
+          ...(kf.contacts ? { contacts: kf.contacts } : {}),
+          poses: kf.poses.map((p) => ({
+            joint: p.joint,
+            position: p.position,
+            rotationDeg: p.rotationDeg,
+          })),
+        }));
+
+        const duration = sourceAnim.duration || 1.8;
+        const activeKey = resolveActiveGeminiKey(args.api_key);
+        const moodKey = args.mood ?? "general";
+        const moodHints: Record<string, string> = {
+          general: "balanced natural human motion",
+          fighting: "snappy martial arts impact, crisp anticipation and heavy follow-through",
+          soft: "gentle relaxed arcs and smooth damping",
+          energetic: "high-energy bouncy arcs and lively overshoot",
+          stealth: "low coiled center of gravity, controlled quiet footwork",
+          cinematic: "dramatic silhouettes, clear holds and sweeping arcs",
+        };
+
+        let modeUsed: "gemini-refine" | "deterministic-polish" = "deterministic-polish";
+        let modelUsed = "built-in-critic";
+        let toolSteps: string[] = [];
+        let auditNotes: string[] = [];
+        let polishedPoses: Array<Record<string, unknown>> = existingPoses;
+        let polishedName = sourceAnim.name.replace(/\s*\[Physics-Solved\]$/, "");
+        let polishedLoop = sourceAnim.loop;
+
+        if (activeKey.key) {
+          const geminiClient = await loadGeminiClient();
+          const draft = await geminiClient.draftPosesDirect({
+            apiKey: activeKey.key,
+            prompt: args.feedback,
+            moodLabel: moodKey.charAt(0).toUpperCase() + moodKey.slice(1),
+            moodHint: moodHints[moodKey] ?? moodHints.general,
+            duration,
+            model: args.model ?? geminiClient.DEFAULT_FRONTEND_MODEL,
+            existingPoses,
+          });
+          const rawText = String(draft.rawJsonText || "")
+            .trim()
+            .replace(/^```json\s*/i, "")
+            .replace(/^```\s*/i, "")
+            .replace(/\s*```$/, "")
+            .trim();
+          const parsed = JSON.parse(rawText) as {
+            name?: string;
+            loop?: boolean;
+            blockingPoses?: Array<Record<string, unknown>>;
+          };
+          if (!Array.isArray(parsed.blockingPoses) || parsed.blockingPoses.length < 2) {
+            return jsonText(
+              { ok: false, error: "Gemini polish returned fewer than 2 valid blocking poses." },
+              true
+            );
+          }
+          polishedPoses = parsed.blockingPoses;
+          polishedName = parsed.name || polishedName;
+          polishedLoop = Boolean(parsed.loop ?? polishedLoop);
+          modeUsed = "gemini-refine";
+          modelUsed = draft.model;
+          toolSteps = draft.toolCallsUsed;
+        } else {
+          const engineDir = resolve(resolveProjectRoot(), "docs", "engine");
+          const [promptCriticMod, poseToolsMod] = await Promise.all([
+            import(pathToFileURL(resolve(engineDir, "prompt-critic.js")).href) as Promise<{
+              auditAndPolishPosesForPrompt: (
+                poses: Array<Record<string, unknown>>,
+                prompt: string,
+                duration: number
+              ) => {
+                poses: Array<Record<string, unknown>>;
+                auditNotes: string[];
+                correctionsApplied: number;
+              };
+            }>,
+            import(pathToFileURL(resolve(engineDir, "pose-tools.js")).href) as Promise<{
+              repairBlockingPoses: (
+                poses: Array<Record<string, unknown>>
+              ) => {
+                poses: Array<Record<string, unknown>>;
+                fixes: number;
+                score: number;
+                issues: string[];
+              };
+            }>,
+          ]);
+          const critiqued = promptCriticMod.auditAndPolishPosesForPrompt(
+            existingPoses,
+            args.feedback,
+            duration
+          );
+          const repaired = poseToolsMod.repairBlockingPoses(
+            critiqued.poses.length >= 2 ? critiqued.poses : existingPoses
+          );
+          polishedPoses = repaired.poses;
+          auditNotes = [
+            ...critiqued.auditNotes,
+            `Safety repair fixes applied: ${repaired.fixes} (biomechanical score: ${repaired.score}/100)`,
+          ];
+          toolSteps = ["prompt_critic", "validate_r15_poses"];
+        }
+
+        const sanitizedPoses = polishedPoses.map((kf) => ({
+          time: Math.max(0, Number(kf.time ?? 0)),
+          name: typeof kf.name === "string" ? kf.name : undefined,
+          airborne: typeof kf.airborne === "boolean" ? kf.airborne : undefined,
+          contacts:
+            kf.contacts && typeof kf.contacts === "object"
+              ? (kf.contacts as {
+                  LeftFoot?: boolean;
+                  RightFoot?: boolean;
+                  LeftHand?: boolean;
+                  RightHand?: boolean;
+                })
+              : undefined,
+          poses: Array.isArray(kf.poses)
+            ? kf.poses.map((p: Record<string, unknown>) => ({
+                joint: String(p.joint),
+                ...(Array.isArray(p.position) && p.position.length === 3
+                  ? { position: p.position.map(Number) }
+                  : {}),
+                ...(Array.isArray(p.rotationDeg) && p.rotationDeg.length === 3
+                  ? { rotationDeg: p.rotationDeg.map(Number) }
+                  : {}),
+                ...(Array.isArray(p.quaternion) && p.quaternion.length === 4
+                  ? { quaternion: p.quaternion.map(Number) }
+                  : {}),
+              }))
+            : [],
+        }));
+
+        const solved = store.solvePhysics(
+          {
+            name: polishedName,
+            duration,
+            loop: polishedLoop,
+            priority: sourceAnim.priority,
+            source:
+              modeUsed === "gemini-refine"
+                ? `Gemini Polish (${modelUsed}) via MCP`
+                : "Deterministic Polish (MCP)",
+            fps: args.fps ?? 30,
+            bakeMode: args.bake_mode ?? store.getActiveBakeMode(),
+            blockingPoses: sanitizedPoses,
+          },
+          defaultAgentId ?? "mcp-agent"
+        );
+
+        return jsonText({
+          ok: true,
+          mode: modeUsed,
+          model: modelUsed,
+          keySource: activeKey.source,
+          toolSteps,
+          auditNotes,
+          animation: {
+            id: solved.animation.id,
+            name: solved.animation.name,
+            duration: solved.animation.duration,
+            loop: solved.animation.loop,
+            keyframeCount: solved.animation.keyframes.length,
+            blockingPoseCount: sanitizedPoses.length,
+          },
+          physicsReport: solved.physicsReport,
+          nextStep:
+            "Call get_contact_sheet to confirm the polish looks right before exporting with export_to_roblox_studio.",
         });
       } catch (err) {
         return jsonText({ ok: false, error: (err as Error).message }, true);
